@@ -10,3 +10,10 @@ Feature: General bugs related to load files in SODS
   Scenario: Excel does not provide an office:currency
     When load a spreadsheet from the resource "currency"
     # Not null pointer exception? Good!
+
+  Scenario: The empty rows LibreOffice writes after the data are not loaded
+    When load a spreadsheet from the resource "trailingFillerRows"
+    When get the sheet "Data" from the spreadsheet
+    Then the number of rows is 1
+    When get the sheet "Empty" from the spreadsheet
+    Then the number of rows is 1
