@@ -157,7 +157,8 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
             pair.second = 0;
         }
 
-        while (howmany > 0) {
+        // a row may store fewer cells than there are columns
+        while (howmany > 0 && pair.first < fields.size()) {
             T item = fields.get(pair.first);
             if (howmany < item.num_repeated) {
                 item.num_repeated -= howmany;
@@ -239,14 +240,17 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
                 index -= item.num_repeated;
             }
             else {
+                if (index == 0) {
+                    fields.add(i, value);
+                    return;
+                }
+                // [first index entries] value [rest]
                 int cnt = item.num_repeated;
-                item.num_repeated = item.num_repeated - index;
-                fields.add(i, value);
-
-                T other = (T) item.clone();
-                other.num_repeated = cnt - item.num_repeated;
-                if (other.num_repeated > 0)
-                    fields.add(i+1, other);
+                item.num_repeated = index;
+                fields.add(i + 1, value);
+                T rest = (T) item.clone();
+                rest.num_repeated = cnt - index;
+                fields.add(i + 2, rest);
                 return;
             }
         }
@@ -639,10 +643,15 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         return cellStore;
     }
 
-    Cell getCell(int row,int column){
+    Cell getCell(int row, int column) {
         Row item;
-        if (row == numRows-1) {
-            item = rows.get(rows.size()-1);
+        if (row == numRows - 1) {
+            int last = rows.size() - 1;
+            item = rows.get(last);
+            if (item.num_repeated > 1) {
+                splitField(rows, last, item.num_repeated - 1);
+                item = rows.get(last + 1);
+            }
         }
         else {
             item = getFieldForEditing(rows, Row::new, row);
@@ -1286,8 +1295,15 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
             return;
         checkRowRange(row);
         checkRowRange(row + numRows - 1);
-        if (numRows == 1 && row == (rows.size() - 1)) {
-            rows.get(rows.size()-1).row_style.setHeight(height);
+        if (numRows == 1 && row == this.numRows - 1) {
+            // fast path for the last row
+            int last = rows.size() - 1;
+            Row item = rows.get(last);
+            if (item.num_repeated > 1) {
+                splitField(rows, last, item.num_repeated - 1);
+                item = rows.get(last + 1);
+            }
+            item.row_style.setHeight(height);
         }
         else {
             List<Row> list = getFieldForEditingRange(rows, Row::new, row, numRows);
