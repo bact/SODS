@@ -174,16 +174,22 @@ class OdsReader {
             return;
         }
 
+        XmlReaderInstance contentInstance;
         if (options.isLoadStyles()) {
             options.getLogger().finer("Loading styles from: " + entryName);
-            XmlReaderInstance stylesInstance = instance.nextElement("office:automatic-styles", "office:styles");
-            stylesParser.parseStyles(stylesInstance);
-            options.getLogger().fine("Styles loaded");
+            // style sections are optional: stop at the body too
+            XmlReaderInstance next = instance.nextElement("office:automatic-styles", "office:styles", "office:body");
+            if (next != null && !"office:body".equals(next.getTag())) {
+                stylesParser.parseStyles(next);
+                options.getLogger().fine("Styles loaded");
+                contentInstance = instance.nextElement("office:body");
+            } else {
+                contentInstance = next;
+            }
         } else {
             options.getLogger().warning("Skipping styles (load styles disabled): " + entryName);
+            contentInstance = instance.nextElement("office:body");
         }
-
-        XmlReaderInstance contentInstance = instance.nextElement("office:body");
 
         if (contentInstance != null) {
             options.getLogger().finer("Parsing office body: " + entryName);
