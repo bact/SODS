@@ -53,3 +53,10 @@ Feature: General bugs related to load files in SODS
     Then the time elapsed is less than 10 seconds
     When get the sheet "Runs" from the spreadsheet
     Then the number of rows is 40000
+
+  Scenario: Load a document without style sections
+    When load a spreadsheet from the resource "noStyleSections"
+    When get the sheet "Data" from the spreadsheet
+    Then the number of rows is 1
+    Then get the Cell in the position 0,0 as World.range
+    Then the range value is not null
