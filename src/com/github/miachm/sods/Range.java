@@ -970,6 +970,7 @@ public class Range {
 
     /**
      * Add a linked value for all the cells in this range.
+     * A cell with links is saved as its links; setting a value or formula afterwards removes them.
      *
      * @param linkedValue The linked value to be added
      *
