@@ -109,4 +109,20 @@ public class MergeCellsTest {
         assertTrue(sheet.getRange(1, 1, 2, 2).isPartOfMerge());
     }
 
+    @Test
+    public void mergedAreaMovesWithInsertedAndDeletedRowsAndColumns() {
+        Sheet sheet = new Sheet("S", 8, 8);
+        sheet.getRange(3, 2, 2, 2).merge();
+        sheet.deleteRow(0);
+        assertEquals(2, sheet.getRange(2, 2).getMergedCells()[0].getRow());
+        sheet.insertRowsBefore(0, 3);
+        assertEquals(5, sheet.getRange(5, 2).getMergedCells()[0].getRow());
+        sheet.deleteColumn(0);
+        assertEquals(1, sheet.getRange(5, 1).getMergedCells()[0].getColumn());
+        sheet.insertColumnsBefore(0, 2);
+        Range merged = sheet.getRange(5, 3).getMergedCells()[0];
+        assertEquals(3, merged.getColumn());
+        assertEquals(2, merged.getNumRows());
+        assertEquals(2, merged.getNumColumns());
+    }
 }

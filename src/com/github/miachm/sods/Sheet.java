@@ -25,6 +25,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
     private String name;
     private int numColumns = 0;
     private int numRows = 0;
+    private boolean hasMerges; // set once a merge is made; lets edits skip relocateMerges
     private boolean isHidden = false;
     private String hashed_password = null;
     private String hash_algorithm = null;
@@ -188,6 +189,47 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         return copy;
     }
 
+    void markMerged()
+    {
+        hasMerges = true;
+    }
+
+    /** After inserting or deleting rows/columns, move each merge to where its owner cell is now. */
+    private void relocateMerges(int fromRow)
+    {
+        if (!hasMerges)
+            return;
+        Map<GroupCell, GroupCell> moved = new IdentityHashMap<>();
+        int r = 0;
+        int firstRow = 0; // list index of the row holding fromRow; owners above it do not move
+        for (Row row : rows) {
+            if (r + row.num_repeated <= fromRow) {
+                r += row.num_repeated;
+                firstRow++;
+                continue;
+            }
+            int c = 0;
+            for (Cell cell : row.cells) {
+                GroupCell group = cell.getGroup();
+                if (group != null && group.getCell() == cell
+                        && (group.getCord().getX() != r || group.getCord().getY() != c)) {
+                    moved.put(group, new GroupCell(new Vector(r, c), group.getLength(), cell));
+                }
+                c += cell.num_repeated;
+            }
+            r += row.num_repeated;
+        }
+        if (moved.isEmpty())
+            return;
+        for (Row row : rows.subList(firstRow, rows.size())) {
+            for (Cell cell : row.cells) {
+                GroupCell replacement = cell.getGroup() == null ? null : moved.get(cell.getGroup());
+                if (replacement != null)
+                    cell.setGroup(replacement);
+            }
+        }
+    }
+
     private <T extends TableField> void deleteFields(List<T> fields, int index, int howmany)
     {
         Pair<Integer,Integer> pair = getIndexDelete(fields, index);
@@ -342,6 +384,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
             deleteFields(row.cells, column, howmany);
 
         numColumns -= howmany;
+        relocateMerges(0);
     }
 
     /**
@@ -375,6 +418,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
 
         deleteFields(rows, row, howmany);
         numRows -= howmany;
+        relocateMerges(row);
     }
 
     /**
@@ -1210,6 +1254,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
             cell.num_repeated = howmany;
             insertField(row.cells, cell, columnIndex);
         }
+        relocateMerges(0);
     }
 
     /**
@@ -1249,6 +1294,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         row.num_repeated = howmany;
         insertField(rows, row, rowIndex);
         numRows += howmany;
+        relocateMerges(rowIndex);
     }
 
     /**

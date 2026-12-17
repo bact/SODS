@@ -899,6 +899,7 @@ public class Range {
         Cell firstCell = sheet.getCell(row_init,column_init);
         GroupCell groupCell = new GroupCell(cord, length, firstCell);
         iterateRangeEachLogicalCell((cell,row,column) -> cell.setGroup(groupCell));
+        sheet.markMerged();
     }
 
     private boolean rowInRange(int row)
