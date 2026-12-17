@@ -24,6 +24,12 @@ public class ConditionalFormat implements Cloneable {
         return rawCondition;
     }
 
+    /** An ODF formula string literal; embedded quotes are doubled. */
+    private static String quote(String value) {
+        Objects.requireNonNull(value, "Value cannot be null");
+        return '"' + value.replace("\"", "\"\"") + '"';
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
@@ -68,6 +74,7 @@ public class ConditionalFormat implements Cloneable {
      * @param apply the style to ble applied if the condition turns true
      * @param value the value to compare to
      * @return The conditionalFormat style
+     * @throws NullPointerException if value is null
      */
     public static ConditionalFormat conditionWhenValueIsEqual(Style apply, double value)
     {
@@ -76,7 +83,7 @@ public class ConditionalFormat implements Cloneable {
 
     public static ConditionalFormat conditionWhenValueIsEqual(Style apply, String value)
     {
-        return new ConditionalFormat(apply, "cell-content()=\""+value+"\"");
+        return new ConditionalFormat(apply, "cell-content()="+quote(value));
     }
 
     /**
@@ -106,6 +113,7 @@ public class ConditionalFormat implements Cloneable {
      * @param apply the style to be applied if the condition turns true
      * @param value the value to compare to
      * @return The conditionalFormat style
+     * @throws NullPointerException if value is null
      */
     public static ConditionalFormat conditionWhenValueIsNotEqual(Style apply, double value)
     {
@@ -114,7 +122,7 @@ public class ConditionalFormat implements Cloneable {
 
     public static ConditionalFormat conditionWhenValueIsNotEqual(Style apply, String value)
     {
-        return new ConditionalFormat(apply, "cell-content()!=\""+value+"\"");
+        return new ConditionalFormat(apply, "cell-content()!="+quote(value));
     }
 
     /**
@@ -122,10 +130,11 @@ public class ConditionalFormat implements Cloneable {
      * @param apply the style to be applied if the condition turns true
      * @param text the text to search for
      * @return The conditionalFormat style
+     * @throws NullPointerException if text is null
      */
     public static ConditionalFormat conditionWhenTextContains(Style apply, String text)
     {
-        return new ConditionalFormat(apply, "contains(cell-content(),\""+text+"\")");
+        return new ConditionalFormat(apply, "contains(cell-content(),"+quote(text)+")");
     }
 
     /**
@@ -133,10 +142,11 @@ public class ConditionalFormat implements Cloneable {
      * @param apply the style to be applied if the condition turns true
      * @param text the text to search for
      * @return The conditionalFormat style
+     * @throws NullPointerException if text is null
      */
     public static ConditionalFormat conditionWhenTextDoesNotContain(Style apply, String text)
     {
-        return new ConditionalFormat(apply, "not(contains(cell-content(),\""+text+"\"))");
+        return new ConditionalFormat(apply, "not(contains(cell-content(),"+quote(text)+"))");
     }
 
     /**
@@ -144,10 +154,11 @@ public class ConditionalFormat implements Cloneable {
      * @param apply the style to be applied if the condition turns true
      * @param text the text prefix to check for
      * @return The conditionalFormat style
+     * @throws NullPointerException if text is null
      */
     public static ConditionalFormat conditionWhenTextStartsWith(Style apply, String text)
     {
-        return new ConditionalFormat(apply, "starts-with(cell-content(),\""+text+"\")");
+        return new ConditionalFormat(apply, "starts-with(cell-content(),"+quote(text)+")");
     }
 
     /**
@@ -155,10 +166,11 @@ public class ConditionalFormat implements Cloneable {
      * @param apply the style to be applied if the condition turns true
      * @param text the text suffix to check for
      * @return The conditionalFormat style
+     * @throws NullPointerException if text is null
      */
     public static ConditionalFormat conditionWhenTextEndsWith(Style apply, String text)
     {
-        return new ConditionalFormat(apply, "ends-with(cell-content(),\""+text+"\")");
+        return new ConditionalFormat(apply, "ends-with(cell-content(),"+quote(text)+")");
     }
 
     /**
