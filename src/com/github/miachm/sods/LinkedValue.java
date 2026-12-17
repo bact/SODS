@@ -12,6 +12,11 @@ public class LinkedValue {
     private final String href;
     private final String text;
 
+    /** From a raw xlink:href, as read from a document. */
+    static LinkedValue fromHref(String href, String text) {
+        return new LinkedValue(href, text);
+    }
+
     private LinkedValue(String href, String text) {
         this.href = href;
         this.text = text;

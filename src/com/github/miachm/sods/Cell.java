@@ -93,6 +93,7 @@ class Cell extends TableField {
     void setValue(Object value)
     {
         this.value = value;
+        linkedValues = new ArrayList<>(); // links replace the value on save
         if (value instanceof LocalDate) {
             if (style.getDataStyle() == null) {
                 getStyle().setDataStyle(Style.ISO_DATE_DATA_STYLE);
@@ -107,6 +108,7 @@ class Cell extends TableField {
             formula = convertFormula(formula);
         }
         this.formula = formula;
+        linkedValues = new ArrayList<>();
     }
 
     private String convertFormula(String formula) {

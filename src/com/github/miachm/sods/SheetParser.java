@@ -339,6 +339,7 @@ class SheetParser {
 
     private void readCellContent(XmlReaderInstance cellReader, Range range, int row, int column) {
         StringBuffer s = new StringBuffer();
+        List<LinkedValue> links = new ArrayList<>();
         boolean firstTextElement = true;
 
         XmlReaderInstance textElement;
@@ -356,7 +357,17 @@ class SheetParser {
             else s.append("\n");
 
             XmlReaderInstance spanElement;
-            while ((spanElement = textElement.nextElement("text:s", "text:tab", "text:line-break", XmlReaderInstance.CHARACTERS)) != null) {
+            while ((spanElement = textElement.nextElement("text:s", "text:tab", "text:line-break", "text:a",
+                    XmlReaderInstance.CHARACTERS)) != null) {
+                if (spanElement.getTag().equals("text:a")) {
+                    String linkText = readPlainText(spanElement);
+                    s.append(linkText);
+                    String href = spanElement.getAttribValue("xlink:href");
+                    if (href != null) {
+                        links.add(LinkedValue.fromHref(href, linkText));
+                    }
+                    continue;
+                }
                 if (spanElement.getTag().equals("text:s")) {
                     int num = tryParseTextCAttribute(spanElement);
                     while (num-- > 0) s.append(" ");
@@ -376,6 +387,43 @@ class SheetParser {
         if (s.length() > 0 && (value == null || value instanceof String)) {
             range.setValue(s.toString());
         }
+        // Linked cells are saved as links only, so record links only when they
+        // are the whole text of a text cell without a formula; otherwise keep just the value.
+        if (!links.isEmpty() && (value == null || value instanceof String) && range.getFormula() == null
+                && s.toString().equals(linkTexts(links))) {
+            range.setLinkedValues(links);
+        }
+    }
+
+    private static String linkTexts(List<LinkedValue> links) {
+        StringBuilder sb = new StringBuilder();
+        for (LinkedValue link : links) {
+            sb.append(sb.length() > 0 ? "\n" : "").append(link.getText());
+        }
+        return sb.toString();
+    }
+
+    /** Text of an inline element such as text:a. */
+    private String readPlainText(XmlReaderInstance element) {
+        StringBuilder text = new StringBuilder();
+        XmlReaderInstance part;
+        while ((part = element.nextElement("text:s", "text:tab", "text:line-break", XmlReaderInstance.CHARACTERS)) != null) {
+            if (part.getTag().equals("text:s")) {
+                int num = tryParseTextCAttribute(part);
+                while (num-- > 0) {
+                    text.append(" ");
+                }
+            } else if (part.getTag().equals("text:tab")) {
+                text.append("\t");
+            } else if (part.getTag().equals("text:line-break")) {
+                text.append("\n");
+            }
+            String content = part.getContent();
+            if (content != null) {
+                text.append(content);
+            }
+        }
+        return text.toString();
     }
 
     private OfficeAnnotation getOfficeAnnotation(XmlReaderInstance reader) {
