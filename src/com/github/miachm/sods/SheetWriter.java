@@ -218,6 +218,48 @@ class SheetWriter {
         out.writeEndElement();
     }
 
+    /**
+     * Writes cell text, with spaces, tabs and line breaks as text:s, text:tab and text:line-break.
+     * Runs of other characters are written in one call.
+     */
+    private static void writeText(XMLStreamWriter out, String text) throws XMLStreamException {
+        char[] chars = text.toCharArray();
+        int start = 0; // first character not yet written
+        int i = 0;
+        while (i < chars.length) {
+            char c = chars[i];
+            if (c != ' ' && c != '\t' && c != '\n') {
+                i++;
+                continue;
+            }
+            if (i > start) {
+                out.writeCharacters(chars, start, i - start);
+            }
+            if (c == ' ') {
+                int count = 1;
+                while (i + count < chars.length && chars[i + count] == ' ') {
+                    count++;
+                }
+                out.writeStartElement(TEXT, "s");
+                if (count > 1) {
+                    out.writeAttribute(TEXT, "c", String.valueOf(count));
+                }
+                out.writeEndElement();
+                i += count;
+            } else if (c == '\t') {
+                out.writeEmptyElement(TEXT, "tab");
+                i++;
+            } else {
+                out.writeEmptyElement(TEXT, "line-break");
+                i++;
+            }
+            start = i;
+        }
+        if (start < chars.length) {
+            out.writeCharacters(chars, start, chars.length - start);
+        }
+    }
+
     private void writeValue(XMLStreamWriter out, Cell cell) throws XMLStreamException {
         if (!cell.hasLinkedValues()) {
             Object v = cell.getValue();
@@ -238,32 +280,7 @@ class SheetWriter {
                 out.writeStartElement(TEXT, "p");
                 String text = v.toString();
 
-                for (int i = 0; i < text.length(); i++) {
-                    if (text.charAt(i) == ' ') {
-                        out.writeStartElement(TEXT, "s");
-                        int cnt = 0;
-                        while (i+cnt < text.length() && text.charAt(i + cnt) == ' ') {
-                            cnt++;
-                        }
-                        if (cnt > 1)
-                            out.writeAttribute(TEXT, "c", "" + cnt);
-                        i += cnt - 1 ;
-                        out.writeEndElement();
-                    }
-                    else if (text.charAt(i) == '\t') {
-                        out.writeEmptyElement(TEXT, "tab");
-                    }
-                    else if (text.charAt(i) == '\n') {
-                        out.writeEmptyElement(TEXT, "line-break");
-                    }
-                    else if (Character.isHighSurrogate(text.charAt(i)) && i + 1 < text.length() && Character.isLowSurrogate(text.charAt(i + 1))) {
-                        // write surrogate pair
-                        out.writeCharacters("" + text.charAt(i) + text.charAt(i + 1));
-                        i++;
-                    }
-                    else
-                        out.writeCharacters("" + text.charAt(i));
-                }
+                writeText(out, text);
 
                 out.writeEndElement();
             }
