@@ -25,7 +25,7 @@ jobs:
           echo "- RAM: $(free -g | awk '/Mem:/ {print $2}') GB"
           echo "- OS: $(. /etc/os-release && echo $PRETTY_NAME)"
           echo "- Java: $(java -version 2>&1 | head -1)"
-          echo "- Times: median of 7 runs after 3 warm-up runs (min in brackets)"
+          echo "- Times: only the reads are timed, not loading or building the sheet (except the Crime_Data row); median of 15 runs after 3 warm-up runs, with min and max"
         } >> "$GITHUB_STEP_SUMMARY"
     - name: Benchmark
       run: |

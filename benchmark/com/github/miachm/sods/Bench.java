@@ -6,33 +6,39 @@ package com.github.miachm.sods;
 import java.io.File;
 import java.util.Arrays;
 import java.util.concurrent.Callable;
+import java.util.function.Function;
 
-/** Times single-cell reads; prints one Markdown table row per case. */
+/** Times single-cell reads; prints one Markdown table row per case. Setup is not timed. */
 public class Bench {
 
     private static final int WARMUP = 3;
-    private static final int RUNS = 7;
+    private static final int RUNS = 15;
 
     public static void main(String[] args) throws Exception {
         String dir = args[0];
-        Sheet leading = load(dir + "/leading.ods");
-        time("Load, then read every cell: 10,000 styled empty rows + 1 data row (10,001 x 5)",
-                () -> scan(load(dir + "/leading.ods")), leading);
-        time("Load, then read every cell: 10,000 distinct rows x 5", () -> scan(load(dir + "/distinct.ods")), null);
-        time("Build in memory, then read every cell: 20 x 2000", () -> scan(wide()), null);
+        time("Read every cell: 10,000 styled empty rows + 1 data row (10,001 x 5)",
+                () -> load(dir + "/leading.ods"), Bench::scan, true);
+        time("Read every cell: 10,000 distinct rows x 5",
+                () -> load(dir + "/distinct.ods"), Bench::scan, false);
+        time("Read every cell: 20 x 2000, built in memory", Bench::wide, Bench::scan, false);
         Sheet distinct = load(dir + "/distinct.ods");
-        time("100,000 reads of the last row", () -> {
+        time("100,000 reads of the last row", () -> distinct, sheet -> {
             int n = 0;
             for (int i = 0; i < 100000; i++) {
-                n += distinct.getRange(9999, i % 5).getValue() != null ? 1 : 0;
+                n += sheet.getRange(9999, i % 5).getValue() != null ? 1 : 0;
             }
             return n;
-        }, null);
-        time("Load Crime_Data_from_2023.ods", () -> load("resources/Crime_Data_from_2023.ods").getMaxRows(), null);
+        }, false);
+        time("Load Crime_Data_from_2023.ods", () -> null,
+                sheet -> load("resources/Crime_Data_from_2023.ods").getMaxRows(), false);
     }
 
-    private static Sheet load(String path) throws Exception {
-        return new SpreadSheet(new File(path)).getSheet(0);
+    private static Sheet load(String path) {
+        try {
+            return new SpreadSheet(new File(path)).getSheet(0);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static Sheet wide() {
@@ -45,7 +51,7 @@ public class Bench {
         return sheet;
     }
 
-    private static int scan(Sheet sheet) {
+    private static Object scan(Sheet sheet) {
         int n = 0;
         for (int r = 0; r < sheet.getMaxRows(); r++) {
             for (int c = 0; c < sheet.getMaxColumns(); c++) {
@@ -57,22 +63,30 @@ public class Bench {
         return n;
     }
 
-    private static void time(String name, Callable<Object> task, Sheet storedRows) throws Exception {
-        long[] ms = new long[RUNS];
+    private static void time(String name, Callable<Sheet> setup, Function<Sheet, Object> task, boolean showRows)
+            throws Exception {
+        long[] ns = new long[RUNS];
+        String rows = "";
         for (int i = 0; i < WARMUP + RUNS; i++) {
+            Sheet sheet = setup.call();
+            int before = sheet == null ? 0 : sheet.getRowsInternal().size();
+            System.gc();
             long start = System.nanoTime();
-            task.call();
+            task.apply(sheet);
+            long elapsed = System.nanoTime() - start;
             if (i >= WARMUP) {
-                ms[i - WARMUP] = (System.nanoTime() - start) / 1000000;
+                ns[i - WARMUP] = elapsed;
+            }
+            if (showRows) {
+                rows = "; stored rows " + before + " -> " + sheet.getRowsInternal().size();
             }
         }
-        Arrays.sort(ms);
-        String rows = "";
-        if (storedRows != null) {
-            int before = storedRows.getRowsInternal().size();
-            scan(storedRows);
-            rows = "; stored rows " + before + " -> " + storedRows.getRowsInternal().size();
-        }
-        System.out.println("| " + name + " | " + ms[RUNS / 2] + " ms (min " + ms[0] + ")" + rows + " |");
+        Arrays.sort(ns);
+        System.out.println("| " + name + " | " + ms(ns[RUNS / 2]) + " (min " + ms(ns[0]) + ", max " + ms(ns[RUNS - 1]) + ")"
+                + rows + " |");
+    }
+
+    private static String ms(long nanos) {
+        return String.format("%.1f ms", nanos / 1e6);
     }
 }
