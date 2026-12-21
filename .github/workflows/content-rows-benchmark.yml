@@ -1,0 +1,35 @@
+name: content-rows benchmark
+
+on:
+  push:
+    branches: [content-rows-benchmark]
+  workflow_dispatch:
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: '21'
+        cache: maven
+    - name: Benchmark
+      run: |
+        mkdir files out
+        python3 benchmark/make_files.py files
+        mvn -B -q -DskipTests compile
+        javac -encoding UTF-8 -cp target/classes -d out benchmark/com/github/miachm/sods/Bench.java
+        {
+          echo "### Runner"
+          echo "- CPU: $(nproc) x $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)"
+          echo "- RAM: $(free -g | awk '/Mem:/ {print $2}') GB"
+          echo "- OS: $(. /etc/os-release && echo $PRETTY_NAME)"
+          echo "- Java: $(java -version 2>&1 | head -1)"
+          echo "- SODS: $(git rev-parse --short HEAD~1); loading is not timed; median of 15 runs after 3 warm-up runs, with min and max"
+          echo
+          echo "| Way to find the first and last rows with a value | Time | Rows found |"
+          echo "|---|---|---|"
+          java -cp target/classes:out com.github.miachm.sods.Bench files
+        } | tee -a "$GITHUB_STEP_SUMMARY"
