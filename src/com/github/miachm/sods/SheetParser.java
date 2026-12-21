@@ -7,6 +7,8 @@ import java.util.*;
 class SheetParser {
     private static final int BUGGED_COUNT = 10 * 1000;
     private static final int MAX_COLUMNS = 16384; // Excel's and LibreOffice's column limit
+    /** SODS's own limit on the characters text:c adds in one document. */
+    private static final long MAX_REPEATED_CHARACTERS = 50 * 1000 * 1000;
     // start of the last run longer than BUGGED_COUNT; -1 if none
     private int lastLongRunStart;
     private int lastContentRow;
@@ -19,9 +21,12 @@ class SheetParser {
     private final Map<Integer, Style> columnDefaultStyles = new HashMap<>();
     private final Map<Integer, Style> rowDefaultStyles = new HashMap<>();
     private final Set<Pair<Vector, Vector>> groupCells = new HashSet<>();
+    private final long[] repeatedCharacters; // shared by the sheets of one document
 
     public SheetParser(Sheet sheet, StylesParser stylesParser, SpreadSheet spread, OdsOptionParameters options,
-                       ChartObjectRegistry chartObjectRegistry, ImageObjectRegistry imageObjectRegistry) {
+                       ChartObjectRegistry chartObjectRegistry, ImageObjectRegistry imageObjectRegistry,
+                       long[] repeatedCharacters) {
+        this.repeatedCharacters = repeatedCharacters;
         this.sheet = sheet;
         this.stylesParser = stylesParser;
         this.spread = spread;
@@ -361,8 +366,7 @@ class SheetParser {
                     int num = tryParseTextCAttribute(spanElement);
                     while (num-- > 0) s.append(" ");
                 } else if (spanElement.getTag().equals("text:tab")) {
-                    int num = tryParseTextCAttribute(spanElement);
-                    while (num-- > 0) s.append("\t");
+                    s.append("\t"); // text:c is for text:s only
                 } else if (spanElement.getTag().equals("text:line-break")) {
                     s.append("\n");
                 }
@@ -458,15 +462,21 @@ class SheetParser {
         return n < 1 ? 1 : (int) n;
     }
 
+    /** The text:c count: 1 if missing, invalid or below 1, as LibreOffice reads it. */
     private int tryParseTextCAttribute(XmlReaderInstance spanElement) {
         int num = 1;
         String attrib = spanElement.getAttribValue("text:c");
         if (attrib != null && !attrib.isEmpty()) {
             try {
-                num = Integer.parseInt(attrib);
+                num = Math.max(1, Integer.parseInt(attrib.trim()));
             } catch (NumberFormatException e) {
                 logger().warning("Invalid number of characters: " + attrib);
             }
+        }
+        repeatedCharacters[0] += num;
+        if (repeatedCharacters[0] > MAX_REPEATED_CHARACTERS) {
+            throw new NotAnOdsException("Too many repeated characters (text:c): more than "
+                    + MAX_REPEATED_CHARACTERS);
         }
         return num;
     }
