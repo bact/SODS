@@ -270,6 +270,7 @@ class SheetParser {
 
             if (instance.getTag().equals("table:covered-table-cell")) {
                 String numColumnsRepeated = instance.getAttribValue("table:number-columns-repeated");
+                readFillerCell(instance, sheet.getMaxRows() - 1, column);
                 column = advance(column, count(numColumnsRepeated));
                 continue;
             }
@@ -438,7 +439,7 @@ class SheetParser {
         }
     }
 
-    /** Keeps a filler cell's images, charts and notes; widens the sheet only to that cell. */
+    /** Keeps the images, charts and notes of a filler cell, or the images and charts of a covered one; widens the sheet only to that cell. */
     private void readFillerCell(XmlReaderInstance cell, int row, int column) {
         XmlReaderInstance child;
         while ((child = cell.nextElement("draw:frame", "office:annotation")) != null) {

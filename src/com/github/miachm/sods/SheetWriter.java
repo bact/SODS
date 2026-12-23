@@ -232,6 +232,7 @@ class SheetWriter {
                 if (repeatColumns > 1) {
                     out.writeAttribute(TABLE, "number-columns-repeated", "" + repeatColumns);
                 }
+                writeCellImages(out, anchoredImages, rowIndex, columnIndex);
                 out.writeEndElement();
                 return;
             }

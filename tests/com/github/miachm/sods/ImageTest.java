@@ -48,6 +48,11 @@ public class ImageTest {
     }
 
     @Test
+    public void imagesInMergedCellsAreSaved() throws Exception {
+        assertEquals("B3", imageCellAfter(sheet -> sheet.getRange(1, 0, 2, 3).merge()));
+    }
+
+    @Test
     public void imagesInCellsNeverWrittenAreSaved() throws Exception {
         assertEquals("B3 B5 D5", imageCellAfter(sheet -> {
             for (int column = 1; column <= 3; column += 2) {
