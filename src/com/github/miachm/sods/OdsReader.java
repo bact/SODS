@@ -81,8 +81,8 @@ class OdsReader {
                 + ", passwordPassed=" + (options.getPassword() != null ));
 
         Map<String, byte[]> entries = sourceFile != null
-                ? ZipPackageReader.readAll(sourceFile)
-                : ZipPackageReader.readAll(sourceStream);
+                ? ZipPackageReader.readAll(new Uncompressor(sourceFile), options.getMaxUncompressedSize())
+                : ZipPackageReader.readAll(new Uncompressor(sourceStream), options.getMaxUncompressedSize());
 
         byte[] manifestBytes = entries.get("META-INF/manifest.xml");
         ManifestParser manifest = ManifestParser.parse(manifestBytes);
@@ -100,9 +100,9 @@ class OdsReader {
                     options.getLogger().severe("Encrypted package not found");
                     throw new NotAnOdsException("Encrypted package entry not found");
                 }
-                entries = ZipPackageReader.readAll(new ByteArrayInputStream(
+                entries = ZipPackageReader.readAll(new Uncompressor(new ByteArrayInputStream(
                         OdfEncryption.decryptEncryptedPackage(encryptedPackage,
-                                manifest.getEncryptedPackageMetadata(), password)));
+                                manifest.getEncryptedPackageMetadata(), password))), options.getMaxUncompressedSize());
                 manifestBytes = entries.get("META-INF/manifest.xml");
                 manifest = ManifestParser.parse(manifestBytes);
             }

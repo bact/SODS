@@ -15,6 +15,7 @@ public class OdsOptionParameters {
     private boolean load_macros = true;
     private List<Integer> sheetNumbers;
     private String password;
+    private long maxUncompressedSize = Long.MAX_VALUE;
     private Logger logger;
 
     public OdsOptionParameters() {
@@ -116,5 +117,28 @@ public class OdsOptionParameters {
      */
     public String getPassword() {
         return password;
+    }
+
+    /**
+     * Limits how many bytes the contents of the file can take once uncompressed, all together. Larger
+     * files are not loaded, and an {@link java.io.IOException} is thrown. Set it to read files
+     * from others: a small file can be made to uncompress into one that fills the memory.
+     * It does not apply to what is inside encrypted contents. The default is no limit.
+     *
+     * @param bytes the limit
+     * @throws IllegalArgumentException if it is negative
+     */
+    public void setMaxUncompressedSize(long bytes) {
+        if (bytes < 0) {
+            throw new IllegalArgumentException("The limit can not be negative: " + bytes);
+        }
+        this.maxUncompressedSize = bytes;
+    }
+
+    /**
+     * @return the limit in bytes, {@code Long.MAX_VALUE} if there is none
+     */
+    public long getMaxUncompressedSize() {
+        return maxUncompressedSize;
     }
 }

@@ -1,7 +1,6 @@
 package com.github.miachm.sods;
 
 import java.io.ByteArrayOutputStream;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.LinkedHashMap;
@@ -13,12 +12,19 @@ import java.util.Map;
 class ZipPackageReader {
 
     static Map<String, byte[]> readAll(InputStream in) throws IOException {
+        return readAll(new Uncompressor(in), Long.MAX_VALUE);
+    }
+
+    /** Closes the package. Fails if its entries take more than maxSize bytes together. */
+    static Map<String, byte[]> readAll(Uncompressor uncompressor, long maxSize) throws IOException {
         Map<String, byte[]> entries = new LinkedHashMap<>();
-        Uncompressor uncompressor = new Uncompressor(in);
         try {
+            long left = maxSize;
             String name;
             while ((name = uncompressor.nextFile()) != null) {
-                entries.put(name, readStream(uncompressor.getInputStream()));
+                byte[] data = readStream(uncompressor.getInputStream(), left);
+                left -= data.length;
+                entries.put(name, data);
             }
         } finally {
             uncompressor.close();
@@ -26,21 +32,7 @@ class ZipPackageReader {
         return entries;
     }
 
-    static Map<String, byte[]> readAll(File file) throws IOException {
-        Map<String, byte[]> entries = new LinkedHashMap<>();
-        Uncompressor uncompressor = new Uncompressor(file);
-        try {
-            String name;
-            while ((name = uncompressor.nextFile()) != null) {
-                entries.put(name, readStream(uncompressor.getInputStream()));
-            }
-        } finally {
-            uncompressor.close();
-        }
-        return entries;
-    }
-
-    private static byte[] readStream(InputStream in) throws IOException {
+    private static byte[] readStream(InputStream in, long maxSize) throws IOException {
         if (in == null) {
             return new byte[0];
         }
@@ -48,7 +40,9 @@ class ZipPackageReader {
         byte[] buffer = new byte[4096];
         int read;
         while ((read = in.read(buffer)) >= 0) {
-            if (read == 0) continue;
+            if (read > maxSize - output.size()) {
+                throw new IOException("The uncompressed contents are larger than the limit in the load options");
+            }
             output.write(buffer, 0, read);
         }
         return output.toByteArray();
