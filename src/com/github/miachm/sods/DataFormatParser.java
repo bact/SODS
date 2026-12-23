@@ -3,8 +3,13 @@
 
 package com.github.miachm.sods;
 
+import java.util.regex.Pattern;
+
 /** Reads the data styles of a file as a DataFormat. */
 class DataFormatParser {
+    private static final Pattern BARE_IN_NUMBER = Pattern.compile("[ $\u20ac\u00a3\u00a5\\p{L}&&[^E]]*");
+    private static final Pattern BARE_IN_DATE = Pattern.compile("[ :/.,()0-9\\x80-\\uFFFF-]*");
+
     /** The format, null if DataFormat does not support it. */
     static DataFormat parse(XmlReaderInstance reader) {
         if (reader.getAttribValue("number:transliteration-format") != null // digits of another script
@@ -16,9 +21,10 @@ class DataFormatParser {
             case "number:percentage-style":
                 return readNumber(reader);
             case "number:text-style":
-                return readFields(reader, DataFormat.TEXT);
+                return isPlainText(reader) ? DataFormat.TEXT : null;
             case "number:date-style":
-                return readFields(reader, DataFormat.ISO_DATE);
+            case "number:time-style":
+                return readDateTime(reader);
             default:
                 return null;
         }
@@ -67,19 +73,49 @@ class DataFormatParser {
                 && reader.getAttribValue("number:rfc-language-tag") == null;
     }
 
-    /** The expected format, null if the parts are not those of its pattern. */
-    private static DataFormat readFields(XmlReaderInstance reader, DataFormat expected) {
+    private static DataFormat readDateTime(XmlReaderInstance reader) {
+        if ("false".equals(reader.getAttribValue("number:truncate-on-overflow"))) {
+            return null; // more than 24 hours
+        }
+        boolean isUsEnglish = isUsEnglish(reader);
         StringBuilder pattern = new StringBuilder();
+        StringBuilder text = new StringBuilder(); // can be in several elements
+        int hours = -1;
+        boolean isAmPm = false;
         XmlReaderInstance part;
         while ((part = reader.nextElement()) != null) {
-            boolean isText = isText(part);
-            String field = isText ? readText(part) : readField(part);
-            if (field == null || (isText && !field.equals("-"))) {
-                return null;
+            if (isText(part)) {
+                text.append(readText(part));
+                continue;
             }
+            pattern.append(quote(text.toString(), BARE_IN_DATE));
+            text.setLength(0);
+            String field = readField(part);
+            if (field == null || (!isUsEnglish && field.matches("MMM.*|[EQa].*|.*S"))) {
+                return null; // names or a decimal separator of another language or country
+            }
+            if (part.getTag().equals("number:hours")) {
+                hours = pattern.length();
+            }
+            isAmPm |= part.getTag().equals("number:am-pm");
             pattern.append(field);
         }
-        return pattern.toString().equals(expected.getPattern()) ? expected : null;
+        pattern.append(quote(text.toString(), BARE_IN_DATE));
+        if (isAmPm && hours >= 0) {
+            for (int i = hours; i < pattern.length() && pattern.charAt(i) == 'H'; i++) {
+                pattern.setCharAt(i, 'h');
+            }
+        }
+        try {
+            return DataFormat.dateTime(pattern.toString());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static boolean isPlainText(XmlReaderInstance reader) {
+        XmlReaderInstance part = reader.nextElement();
+        return part != null && part.getTag().equals("number:text-content") && reader.nextElement() == null;
     }
 
     /** If it is plain text. LibreOffice shows spaces for text with the attribute. */
@@ -97,25 +133,42 @@ class DataFormatParser {
     }
 
     private static String readField(XmlReaderInstance part) {
-        if (part.getTag().equals("number:text-content")) {
-            return DataFormat.TEXT.getPattern();
-        }
-        boolean isLong = "long".equals(part.getAttribValue("number:style"))
-                && !"true".equals(part.getAttribValue("number:textual"))
-                && part.getAttribValue("number:calendar") == null;
-        if (!isLong) {
+        boolean isLong = "long".equals(part.getAttribValue("number:style"));
+        if (part.getAttribValue("number:calendar") != null) {
             return null;
         }
         switch (part.getTag()) {
             case "number:year":
-                return "yyyy";
+                return isLong ? "yyyy" : "yy";
             case "number:month":
-                return "MM";
+                return ("true".equals(part.getAttribValue("number:textual")) ? "MMM" : "M") + (isLong ? "M" : "");
             case "number:day":
-                return "dd";
+                return isLong ? "dd" : "d";
+            case "number:day-of-week":
+                return isLong ? "EEEE" : "EEE";
+            case "number:quarter":
+                return isLong ? "QQQQ" : "QQQ";
+            case "number:hours":
+                return isLong ? "HH" : "H";
+            case "number:minutes":
+                return isLong ? "mm" : "m";
+            case "number:seconds":
+                return readSeconds(isLong ? "ss" : "s", part.getAttribValue("number:decimal-places"));
+            case "number:am-pm":
+                return "a";
             default:
                 return null;
         }
+    }
+
+    private static String readSeconds(String seconds, String decimalPlaces) {
+        if (decimalPlaces == null || decimalPlaces.equals("0")) {
+            return seconds;
+        }
+        if (!decimalPlaces.matches("[1-9]")) {
+            return null;
+        }
+        return seconds + ".SSSSSSSSS".substring(0, 1 + Integer.parseInt(decimalPlaces));
     }
 
     /** Such as #,##0.00, null if the digits can not be told by such a pattern. */
@@ -163,6 +216,13 @@ class DataFormatParser {
         if (sign >= 0) {
             return quote(text.substring(0, sign), false) + "%" + quote(text.substring(sign + 1), false);
         }
-        return text.matches("[ $\u20ac\u00a3\u00a5\\p{L}&&[^E]]*") ? text : "'" + text.replace("'", "''") + "'";
+        return quote(text, BARE_IN_NUMBER);
+    }
+
+    private static String quote(String text, Pattern bare) {
+        if (text.equals("'")) {
+            return "''";
+        }
+        return bare.matcher(text).matches() ? text : "'" + text.replace("'", "''") + "'";
     }
 }

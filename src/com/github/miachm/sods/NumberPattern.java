@@ -45,7 +45,7 @@ final class NumberPattern {
 
     private enum Phase { PREFIX, INTEGER, FRACTION, SUFFIX }
 
-    // For the hint in the message.
+    // Letters of DateTimePattern, for the hint in the message.
     private static final String DATE_TIME_LETTERS = "yMdEQHhmsSa";
 
     static NumberPattern parse(String pattern) {
@@ -76,7 +76,7 @@ final class NumberPattern {
         }
         if (dateTimeLetter) {
             throw reject("No digit placeholder; this looks like a "
-                    + "date/time pattern", pattern);
+                    + "date/time pattern, use DataFormat.dateTime", pattern);
         }
         throw reject((pattern.isEmpty() ? "Empty pattern" : "No digit placeholder")
                 + "; use '0' or '#'", pattern);

@@ -175,6 +175,14 @@ final class PatternText {
         }
     }
 
+    static boolean isAsciiLetter(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    }
+
+    static boolean isAsciiDigit(char c) {
+        return c >= '0' && c <= '9';
+    }
+
     /**
      * Rejects the spreadsheet format names {@code General} and {@code
      * Standard}, and {@code @} (the text format).

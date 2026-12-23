@@ -160,6 +160,7 @@ public class NumberPatternTest {
             {"0\n", "Character \\u000A at index 1"},
             {"0\r", "Character \\u000D at index 1"},
             // Kind mismatch: date/time letters and no digit placeholder.
+            {"yyyy-MM-dd", "use DataFormat.dateTime"},
             {"YYYY-MM-DD", "this looks like a date/time pattern"},
         };
     }

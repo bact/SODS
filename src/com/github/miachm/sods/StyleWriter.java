@@ -170,22 +170,71 @@ class StyleWriter {
         out.writeEndElement();
     }
 
+    /** Writes the format of a cell style, unless it is one that every file has. Returns its name, null if none. */
+    private static String writeDataFormat(XMLStreamWriter out, DataFormat format, String cellStyle)
+            throws XMLStreamException {
+        if (format == null) {
+            return null;
+        }
+        if (format.equals(DataFormat.TEXT)) {
+            return "textstyle";
+        }
+        if (format.equals(DataFormat.ISO_DATE)) {
+            return "datestyle";
+        }
+        String name = cellStyle + "format";
+        if (format.getKind() == DataFormat.Kind.NUMBER) {
+            writeNumberStyle(out, NumberPattern.parse(format.getPattern()), name);
+        } else {
+            writeDateTimeStyle(out, DateTimePattern.parse(format.getPattern()), name);
+        }
+        return name;
+    }
+
+    private static void writeDateTimeStyle(XMLStreamWriter out, DateTimePattern pattern, String name)
+            throws XMLStreamException {
+        out.writeStartElement(pattern.hasDate() ? "number:date-style" : "number:time-style");
+        out.writeAttribute(STYLE, "name", name);
+        if (pattern.hasFraction()) {
+            // LibreOffice needs a language where the decimal separator is a point, or it shows another format
+            out.writeAttribute("number:language", "en");
+            out.writeAttribute("number:country", "US");
+        }
+        for (DateTimePattern.Field field : pattern.fields) {
+            if (field.type == DateTimePattern.FieldType.TEXT) {
+                writeFormatText(out, field.text);
+                continue;
+            }
+            out.writeEmptyElement(field.type.element);
+            if (field.type == DateTimePattern.FieldType.MONTH && field.length > 2) {
+                out.writeAttribute("number:textual", "true");
+            }
+            if (field.isLong()) {
+                out.writeAttribute("number:style", "long");
+            }
+            if (field.decimalPlaces > 0) {
+                out.writeAttribute("number:decimal-places", "" + field.decimalPlaces);
+            }
+        }
+        out.writeEndElement();
+    }
+
     private static void writeNumberStyle(XMLStreamWriter out, NumberPattern pattern, String name)
             throws XMLStreamException {
         out.writeStartElement(pattern.percentage ? "number:percentage-style" : "number:number-style");
         out.writeAttribute(STYLE, "name", name);
-        writeNumberText(out, pattern.prefix);
+        writeFormatText(out, pattern.prefix);
         out.writeEmptyElement("number:number");
         out.writeAttribute("number:decimal-places", "" + pattern.decimalPlaces);
         out.writeAttribute("number:min-integer-digits", "" + pattern.minIntegerDigits);
         if (pattern.grouping) {
             out.writeAttribute("number:grouping", "true");
         }
-        writeNumberText(out, pattern.suffix);
+        writeFormatText(out, pattern.suffix);
         out.writeEndElement();
     }
 
-    private static void writeNumberText(XMLStreamWriter out, String text) throws XMLStreamException {
+    private static void writeFormatText(XMLStreamWriter out, String text) throws XMLStreamException {
         if (!text.isEmpty()) {
             out.writeStartElement("number:text");
             out.writeCharacters(text);
@@ -208,21 +257,13 @@ class StyleWriter {
             writeCellStyle(out, conditionalFormat.getStyleApplied());
         }
         DataFormat dataFormat = style.getDataFormat();
-        boolean isNumber = dataFormat != null && dataFormat.getKind() == DataFormat.Kind.NUMBER;
-        if (isNumber) {
-            writeNumberStyle(out, NumberPattern.parse(dataFormat.getPattern()), key + "number");
-        }
+        String dataFormatName = writeDataFormat(out, dataFormat, key);
         out.writeStartElement(STYLE, "style");
         out.writeAttribute(STYLE, "family", "table-cell");
         out.writeAttribute(STYLE, "name", key);
 
-        String dataStyle = style.getDataStyle();
-        if (Style.PLAIN_DATA_STYLE.equals(dataStyle)) {
-            out.writeAttribute(STYLE, "data-style-name", "textstyle");
-        } else if (Style.ISO_DATE_DATA_STYLE.equals(dataStyle)) {
-            out.writeAttribute(STYLE, "data-style-name", "datestyle");
-        } else if (isNumber) {
-            out.writeAttribute(STYLE, "data-style-name", key + "number");
+        if (dataFormatName != null) {
+            out.writeAttribute(STYLE, "data-style-name", dataFormatName);
         }
 
         if (style.hasTableCellProperties()) {
