@@ -3,9 +3,10 @@ package com.github.miachm.sods;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamWriter;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
+import java.util.TreeMap;
 
 import static com.github.miachm.sods.OpenDocumentNamespaces.*;
 
@@ -80,7 +81,7 @@ class SheetWriter {
     }
 
     private void writeRows(XMLStreamWriter out, Sheet sheet) throws XMLStreamException {
-        Map<Long, List<SheetImage>> anchoredImages = buildAnchoredImageMap(sheet);
+        NavigableMap<Long, List<SheetImage>> anchoredImages = buildAnchoredImageMap(sheet);
         int rowIndex = 0;
         for (Row row : sheet.getRowsInternal()) {
             int repeatRows = Math.max(1, row.num_repeated);
@@ -117,7 +118,7 @@ class SheetWriter {
     }
 
     private void writeRow(XMLStreamWriter out, Row row, int repeatRows, int rowIndex,
-                          Map<Long, List<SheetImage>> anchoredImages) throws XMLStreamException {
+                          NavigableMap<Long, List<SheetImage>> anchoredImages) throws XMLStreamException {
         out.writeStartElement(TABLE, "table-row");
         if (repeatRows > 1) {
             out.writeAttribute(TABLE, "number-rows-repeated", "" + repeatRows);
@@ -137,6 +138,16 @@ class SheetWriter {
                 writeCell(out, cell, anchoredImages, rowIndex, columnIndex, repeatColumns);
             }
             columnIndex += repeatColumns;
+        }
+
+        // an image may be anchored past the last stored cell: fill the row up to it
+        for (long key : anchoredImages.subMap(anchorKey(rowIndex, columnIndex), anchorKey(rowIndex + 1, 0)).keySet()) {
+            int imageColumn = (int) key;
+            if (imageColumn > columnIndex) {
+                writeCell(out, new Cell(), anchoredImages, rowIndex, columnIndex, imageColumn - columnIndex);
+            }
+            writeCell(out, new Cell(), anchoredImages, rowIndex, imageColumn, 1);
+            columnIndex = imageColumn + 1;
         }
 
         out.writeEndElement();
@@ -371,8 +382,9 @@ class SheetWriter {
         }
     }
 
-    private Map<Long, List<SheetImage>> buildAnchoredImageMap(Sheet sheet) {
-        Map<Long, List<SheetImage>> map = new HashMap<>();
+    /** Images by anchor cell, ordered by row and then column. */
+    private NavigableMap<Long, List<SheetImage>> buildAnchoredImageMap(Sheet sheet) {
+        NavigableMap<Long, List<SheetImage>> map = new TreeMap<>();
         List<SheetImage> images = sheet.getImages();
         if (images == null) {
             return map;
@@ -444,19 +456,8 @@ class SheetWriter {
         return false;
     }
 
-    private boolean hasImagesInRowSpan(Map<Long, List<SheetImage>> anchoredImages, int rowStart, int rows) {
-        if (anchoredImages == null || anchoredImages.isEmpty()) {
-            return false;
-        }
-        for (int i = 0; i < rows; i++) {
-            int row = rowStart + i;
-            for (Long key : anchoredImages.keySet()) {
-                if ((key >> 32) == row) {
-                    return true;
-                }
-            }
-        }
-        return false;
+    private boolean hasImagesInRowSpan(NavigableMap<Long, List<SheetImage>> anchoredImages, int rowStart, int rows) {
+        return !anchoredImages.subMap(anchorKey(rowStart, 0), anchorKey(rowStart + rows, 0)).isEmpty();
     }
 
     private List<SheetImage> filterUnanchoredImages(List<SheetImage> images) {

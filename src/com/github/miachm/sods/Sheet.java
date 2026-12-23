@@ -263,6 +263,30 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         return changed;
     }
 
+    /**
+     * Moves images with their cells for rows or columns inserted (count > 0) or deleted
+     * (count < 0) at index. Images in deleted cells are removed, as LibreOffice does.
+     */
+    private void updateImages(boolean byRows, int index, int count)
+    {
+        for (Iterator<SheetImage> it = images.iterator(); it.hasNext();) {
+            SheetImage image = it.next();
+            if (image.getAnchorRow() == null || image.getAnchorColumn() == null) {
+                continue; // placed on the sheet, not in a cell
+            }
+            int anchor = byRows ? image.getAnchorRow() : image.getAnchorColumn();
+            if (count < 0 && index <= anchor && anchor < index - count) {
+                it.remove();
+            }
+            else if (byRows) {
+                image.setAnchorRow(moveIndex(anchor, index, count, false));
+            }
+            else {
+                image.setAnchorColumn(moveIndex(anchor, index, count, false));
+            }
+        }
+    }
+
     /** An insert at a merge's start moves it, one at its end does not grow it; a delete clamps. */
     private static int moveIndex(int boundary, int index, int count, boolean isEnd)
     {
@@ -472,6 +496,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         }
         numColumns -= howmany;
         unmerge(unmerged);
+        updateImages(false, column, -howmany);
     }
 
     /**
@@ -509,6 +534,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         deleteFields(rows, row, howmany);
         numRows -= howmany;
         unmerge(unmerged);
+        updateImages(true, row, -howmany);
     }
 
     /**
@@ -1417,6 +1443,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         column.num_repeated = howmany;
         insertField(columns, column, columnIndex);
         numColumns += howmany;
+        updateImages(false, columnIndex, howmany);
 
         List<GroupCell> grown = updateMerges(false, columnIndex, howmany);
         int r = 0;
@@ -1481,6 +1508,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         }
         insertField(rows, row, rowIndex);
         numRows += howmany;
+        updateImages(true, rowIndex, howmany);
     }
 
     /**
