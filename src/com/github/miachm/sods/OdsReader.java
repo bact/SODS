@@ -188,15 +188,14 @@ class OdsReader {
         XmlReaderInstance contentInstance;
         if (options.isLoadStyles()) {
             options.getLogger().finer("Loading styles from: " + entryName);
-            // style sections are optional: stop at the body too
-            XmlReaderInstance next = instance.nextElement("office:automatic-styles", "office:styles", "office:body");
-            if (next != null && !"office:body".equals(next.getTag())) {
-                stylesParser.parseStyles(next);
-                options.getLogger().fine("Styles loaded");
-                contentInstance = instance.nextElement("office:body");
-            } else {
-                contentInstance = next;
+            // the style sections are optional, so stop at the body too
+            String[] sections = {"office:automatic-styles", "office:styles", "office:body"};
+            contentInstance = instance.nextElement(sections);
+            while (contentInstance != null && !"office:body".equals(contentInstance.getTag())) {
+                stylesParser.parseStyles(contentInstance);
+                contentInstance = instance.nextElement(sections);
             }
+            options.getLogger().fine("Styles loaded");
         } else {
             options.getLogger().warning("Skipping styles (load styles disabled): " + entryName);
             contentInstance = instance.nextElement("office:body");
