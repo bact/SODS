@@ -63,7 +63,7 @@ class Cell extends TableField {
 
     void setStyle(Style style)
     {
-        if (style == null) {
+        if (style == null || style.equals(Style.default_style)) {
             this.style = Style.default_style;
             return;
         }

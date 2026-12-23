@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Supplier;
 
 /**
  * A range represents a subset of a Sheet.
@@ -255,11 +256,12 @@ public class Range {
     /**
      * Returns the rectangular grid of formating styles for this range.
      * It's safe to manipulate the Styles objects since they are copies of the original ones
-     * @return A two-dimensional array of values. It can not be null
+     * @return A two-dimensional array of styles. Neither it nor its elements are null
      */
     public Style[][] getStyles() {
         Style[][] arr = new Style[getNumRows()][getNumColumns()];
         iterateRangeReadOnly((cell, row, column) ->  arr[row][column] = cell.getStyleCopy());
+        fillMissing(arr, Style::new);
         return arr;
     }
 
@@ -1046,12 +1048,24 @@ public class Range {
      * Returns the rectangular grid of linked values for this range.
      *
      * @see LinkedValue
-     * @return A two-dimensional array of linked values.
+     * @return A two-dimensional array of linked values. Cells without links have an empty list.
      */
     public List<LinkedValue>[][] getLinkedValues() {
         List<LinkedValue>[][] linkedValues = new ArrayList[getNumRows()][getNumColumns()];
         iterateRangeReadOnly((cell, row, column) -> linkedValues[row][column] = cell.getLinkedValues());
+        fillMissing(linkedValues, ArrayList::new);
         return linkedValues;
+    }
+
+    /** Cells that were never written can be missing from the sheet's storage, and so from a grid read from it. */
+    private static <T> void fillMissing(T[][] grid, Supplier<T> empty) {
+        for (T[] row : grid) {
+            for (int column = 0; column < row.length; column++) {
+                if (row[column] == null) {
+                    row[column] = empty.get();
+                }
+            }
+        }
     }
 
     private String linkedValuesToString() {
