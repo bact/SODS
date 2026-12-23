@@ -2,6 +2,7 @@ package com.github.miachm.sods;
 
 import org.testng.annotations.Test;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import static org.testng.AssertJUnit.*;
 
 public class CellDateStyleTest {
@@ -42,5 +43,25 @@ public class CellDateStyleTest {
         // range1's style should still be ISO_DATE_DATA_STYLE
         assertEquals("Range1 style was cleared because Range2 was set to a non-date value!", 
                      Style.ISO_DATE_DATA_STYLE, range1.getStyle().getDataStyle());
+    }
+
+    @Test
+    public void onlyTextAndNumbersKeepTheTextFormat() {
+        Range cell = new Sheet("A", 1, 1).getRange(0, 0);
+        Style text = new Style();
+        text.setDataStyle(Style.PLAIN_DATA_STYLE);
+        cell.setStyle(text);
+        cell.setValue("007");
+        assertEquals("@", cell.getStyle().getDataStyle());
+        cell.setValue(LocalDate.of(2026, 10, 5));
+        assertEquals("YYYY-MM-DD", cell.getStyle().getDataStyle());
+        cell.setStyle(text);
+        cell.setValue(1.5);
+        assertEquals("@", cell.getStyle().getDataStyle());
+        for (Object value : new Object[]{LocalDateTime.of(2026, 10, 5, 12, 0), true, new OfficePercentage(0.5)}) {
+            cell.setStyle(text);
+            cell.setValue(value);
+            assertNull(cell.getStyle().getDataStyle());
+        }
     }
 }
