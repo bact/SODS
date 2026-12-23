@@ -48,7 +48,7 @@ class XmlReaderInstanceEventImpl implements XmlReaderInstance {
                 if (reader.isStartElement()) {
                     QName qName = reader.getName();
                     String elementName = qNameToString(qName);
-                    if (contains(names, elementName))
+                    if (names.length == 0 || contains(names, elementName))
                         return new XmlReaderInstanceEventImpl(reader, elementName);
                 }
                 else if (reader.isEndElement()) {

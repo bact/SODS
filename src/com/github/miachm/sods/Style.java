@@ -347,7 +347,7 @@ public final class Style implements Cloneable {
 
     /**
      * Returns the data style.
-     * This property is not populated when reading a spreadsheet.
+     * When reading a spreadsheet, formats other than the ones listed here give {@code null}.
      *
      * @return {@code null}, {@code @}, or {@code YYYY-MM-DD}
      * @see #setDataStyle(String)
@@ -373,6 +373,16 @@ public final class Style implements Cloneable {
             throw new IllegalArgumentException("At the moment, the only supported date styles are null, '" +
                     PLAIN_DATA_STYLE + "', and '" + ISO_DATE_DATA_STYLE + "', but not '" + dataStyle + "'");
         this.dataStyle = dataStyle;
+    }
+
+    Style withoutDataStyle() {
+        try {
+            Style copy = (Style) clone();
+            copy.dataStyle = null;
+            return copy;
+        } catch (CloneNotSupportedException e) {
+            throw new AssertionError("Style is not cloneable");
+        }
     }
 
     public Object clone() throws CloneNotSupportedException {

@@ -146,8 +146,11 @@ class SheetParser {
         sheet.appendColumns(numColumns);
 
         if (style != null && !style.isDefault()) {
+            // The cells take the column's data style, but the column does not keep it: a cell with a default
+            // style is saved without a style, and its number would then be shown as a date.
+            Style columnStyle = style.withoutDataStyle();
             for (int j = index; j < index + numColumns; j++) {
-                sheet.setDefaultColumnCellStyle(j, style);
+                sheet.setDefaultColumnCellStyle(j, columnStyle);
                 columnDefaultStyles.put(j, style);
             }
         }
