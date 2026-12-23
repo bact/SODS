@@ -174,13 +174,15 @@ class OdsReader {
             return;
         }
 
-        if (options.isLoadStyles()) {
+        // Other files belong to embedded objects. Only charts are read from those.
+        boolean isMain = "content.xml".equals(entryName) || "styles.xml".equals(entryName);
+        if (options.isLoadStyles() && isMain) {
             options.getLogger().finer("Loading styles from: " + entryName);
             XmlReaderInstance stylesInstance = instance.nextElement("office:automatic-styles", "office:styles");
             stylesParser.parseStyles(stylesInstance);
             options.getLogger().fine("Styles loaded");
         } else {
-            options.getLogger().warning("Skipping styles (load styles disabled): " + entryName);
+            options.getLogger().fine("Skipping styles: " + entryName);
         }
 
         XmlReaderInstance contentInstance = instance.nextElement("office:body");
@@ -196,6 +198,8 @@ class OdsReader {
                     } else {
                         options.getLogger().warning("Skipping charts (load graphs disabled): " + entryName);
                     }
+                } else if (!isMain) {
+                    options.getLogger().warning("Skipping embedded spreadsheet: " + entryName);
                 } else {
                     options.getLogger().finer("Parsing spreadsheet content from: " + entryName);
                     spreadsheetParser.parseContent(contentInstance);
