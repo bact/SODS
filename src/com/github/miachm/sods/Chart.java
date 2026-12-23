@@ -81,7 +81,7 @@ public class Chart {
      * styles (colors, markers). This value controls how the legend is
      * represented in the output document.
      *
-     * @return The legend value.
+     * @return The legend value, empty for a legend without text of its own, or null if there is no legend.
      */
     public String getLegend() {
         return legend;

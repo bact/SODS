@@ -80,11 +80,11 @@ class ChartParser {
             XmlReaderInstance child = chartInstance.nextElement("chart:plot-area", "chart:title", "chart:footer", "chart:legend");
             if (child == null) break;
             if ("chart:title".equals(child.getTag())) {
-                chart.setTitle(child.getContent());
+                chart.setTitle(readText(child));
             } else if ("chart:footer".equals(child.getTag())) {
-                chart.setFooter(child.getContent());
+                chart.setFooter(readText(child));
             } else if ("chart:legend".equals(child.getTag())) {
-                chart.setLegend(child.getContent());
+                chart.setLegend(readText(child));
             }
             else if ("chart:plot-area".equals(child.getTag())) {
                 parsePlotArea(child, chart);
@@ -100,11 +100,8 @@ class ChartParser {
             if (child == null) break;
             if ("chart:axis".equals(child.getTag())) {
                 String dimension = child.getAttribValue("chart:dimension");
-                if ("x".equals(dimension)) {
-                    String categoriesRange = readCategoriesRange(child);
-                    if (categoriesRange != null) {
-                        chart.setCategoriesRangeAddress(categoriesRange);
-                    }
+                if ("x".equals(dimension) || "y".equals(dimension)) {
+                    parseAxis(child, chart, "x".equals(dimension));
                 }
             } else if ("chart:series".equals(child.getTag())) {
                 ChartSeries series = new ChartSeries();
@@ -120,15 +117,50 @@ class ChartParser {
         }
     }
 
-    private String readCategoriesRange(XmlReaderInstance axisInstance) {
-        if (axisInstance == null) return null;
-        while (axisInstance.hasNext()) {
-            XmlReaderInstance categories = axisInstance.nextElement("chart:categories");
-            if (categories == null) break;
-            String range = categories.getAttribValue("table:cell-range-address");
-            if (range != null) return range;
+    /** Reads the label, and the categories of an x axis. Chart has no secondary axes. */
+    private void parseAxis(XmlReaderInstance axis, Chart chart, boolean isX) {
+        String name = axis.getAttribValue("chart:name");
+        if (name != null && name.startsWith("secondary")) {
+            return;
         }
-        return null;
+        XmlReaderInstance child;
+        while ((child = axis.nextElement("chart:title", "chart:categories")) != null) {
+            if ("chart:title".equals(child.getTag())) {
+                if (isX) {
+                    chart.setXAxisLabel(readText(child));
+                } else {
+                    chart.setYAxisLabel(readText(child));
+                }
+            } else if (isX && child.getAttribValue("table:cell-range-address") != null) {
+                chart.setCategoriesRangeAddress(child.getAttribValue("table:cell-range-address"));
+            }
+        }
+    }
+
+    /** The text of the paragraphs in an element, one per line; empty if it has none. */
+    private static String readText(XmlReaderInstance element) {
+        StringBuilder text = new StringBuilder();
+        boolean firstParagraph = true;
+        XmlReaderInstance paragraph;
+        while ((paragraph = element.nextElement("text:p")) != null) {
+            if (!firstParagraph) {
+                text.append('\n');
+            }
+            firstParagraph = false;
+            XmlReaderInstance part;
+            while ((part = paragraph.nextElement("text:s", "text:tab", "text:line-break", XmlReaderInstance.CHARACTERS)) != null) {
+                if ("text:s".equals(part.getTag())) {
+                    text.append(' ');
+                } else if ("text:tab".equals(part.getTag())) {
+                    text.append('\t');
+                } else if ("text:line-break".equals(part.getTag())) {
+                    text.append('\n');
+                } else {
+                    text.append(part.getContent());
+                }
+            }
+        }
+        return text.toString();
     }
 
     private String normalizeChartType(String type) {
