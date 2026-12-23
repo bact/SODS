@@ -287,8 +287,23 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         }
     }
 
-    /** An insert at a merge's start moves it, one at its end does not grow it; a delete clamps. */
-    private static int moveIndex(int boundary, int index, int count, boolean isEnd)
+    /** Moves and resizes the cell ranges of the charts in this sheet, as updateMerges does with merges. */
+    private void updateCharts(boolean byRows, int index, int count)
+    {
+        for (Chart chart : charts) {
+            chart.setCategoriesRangeAddress(
+                    RangeAddressHelper.moveRanges(chart.getCategoriesRangeAddress(), name, byRows, index, count));
+            for (ChartSeries series : chart.getSeries()) {
+                series.setValuesRangeAddress(
+                        RangeAddressHelper.moveRanges(series.getValuesRangeAddress(), name, byRows, index, count));
+                series.setLabelRangeAddress(
+                        RangeAddressHelper.moveRanges(series.getLabelRangeAddress(), name, byRows, index, count));
+            }
+        }
+    }
+
+    /** An insert at a range's start moves it, one at its end does not grow it; a delete clamps. */
+    static int moveIndex(int boundary, int index, int count, boolean isEnd)
     {
         if (count > 0) {
             boolean moves = isEnd ? index < boundary : index <= boundary;
@@ -497,6 +512,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         numColumns -= howmany;
         unmerge(unmerged);
         updateImages(false, column, -howmany);
+        updateCharts(false, column, -howmany);
     }
 
     /**
@@ -535,6 +551,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         numRows -= howmany;
         unmerge(unmerged);
         updateImages(true, row, -howmany);
+        updateCharts(true, row, -howmany);
     }
 
     /**
@@ -1444,6 +1461,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         insertField(columns, column, columnIndex);
         numColumns += howmany;
         updateImages(false, columnIndex, howmany);
+        updateCharts(false, columnIndex, howmany);
 
         List<GroupCell> grown = updateMerges(false, columnIndex, howmany);
         int r = 0;
@@ -1509,6 +1527,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         insertField(rows, row, rowIndex);
         numRows += howmany;
         updateImages(true, rowIndex, howmany);
+        updateCharts(true, rowIndex, howmany);
     }
 
     /**

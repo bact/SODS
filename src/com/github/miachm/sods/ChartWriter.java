@@ -466,18 +466,7 @@ class ChartWriter {
     }
 
     private String toA1(int column, int row) {
-        return toColumnName(column) + (row + 1);
-    }
-
-    private String toColumnName(int column) {
-        int col = column;
-        StringBuilder sb = new StringBuilder();
-        while (col >= 0) {
-            int rem = col % 26;
-            sb.insert(0, (char) ('A' + rem));
-            col = (col / 26) - 1;
-        }
-        return sb.toString();
+        return RangeAddressHelper.toColumnName(column) + (row + 1);
     }
 
     private static class RangeAddress {
