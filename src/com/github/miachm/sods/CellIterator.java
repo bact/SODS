@@ -16,11 +16,13 @@ class CellIterator {
     private int rowIndex;
     private int columnIndex;
 
-    private RowCursor rowCursor;
-    private ColCursor colCursor;
-    private Row currentRow;
-    private Cell currentCell;
-    private boolean currentPrepared;
+    // where the last write was, so the next one need not search from the start
+    private RowCursor rowCursor = new RowCursor();
+    private ColCursor colCursor = new ColCursor();
+    private Row lastRow;
+    private Cell lastCell;
+    private int maxRows;
+    private int maxColumns;
 
     CellIterator(Sheet sheet, int rowIndex, int columnIndex, int endRowExclusive, int endColumnExclusive) {
         if (sheet == null) {
@@ -33,9 +35,6 @@ class CellIterator {
 
         this.rowIndex = rowIndex;
         this.columnIndex = columnIndex;
-        this.rowCursor = alignRowCursor(rowIndex);
-        this.colCursor = new ColCursor();
-        this.currentPrepared = false;
     }
 
     /**
@@ -69,45 +68,45 @@ class CellIterator {
             return this;
         }
 
-        // If the current logical cell was prepared for writing, we can advance cursors in O(1) for the next cell.
-        if (currentPrepared) {
-            colCursor.index++;
-            colCursor.begin = columnIndex + 1;
-        }
-
-        // Advance logical coordinates.
         columnIndex++;
         if (columnIndex >= endColumnExclusive) {
             columnIndex = startColumn;
             rowIndex++;
-
-            if (currentPrepared) {
-                // We had split the current row into a single row run; move row cursor forward by one row.
-                rowCursor.index++;
-                rowCursor.begin = rowIndex;
-            } else {
-                // If we never prepared the row for writing, we don't know the correct cursor position.
-                // Realign lazily on first write within the new row.
-                this.rowCursor = alignRowCursor(rowIndex);
-            }
-
-            this.currentRow = null;
-            this.colCursor = new ColCursor();
         }
-        currentPrepared = false;
         return this;
     }
 
-    void ensureWritableCurrent(int expectedRow, int expectedColumn) {
+    Cell writableCellAtCurrent(int expectedRow, int expectedColumn) {
         if (expectedRow != rowIndex || expectedColumn != columnIndex) {
             throw new IllegalStateException("LogicalCell is stale; call current() again before writing");
         }
-        prepareWritableCurrent();
+        resetMovedCursors();
+        // Split the stored runs, so that this position has a cell of its own.
+        Row row = acquireWritableRowAt(rowIndex, rowCursor);
+        if (row != lastRow) {
+            colCursor = new ColCursor();
+        }
+        lastRow = row;
+        lastCell = acquireWritableLogicalCellAt(row.cells, maxColumns, columnIndex, colCursor);
+        GroupCell group = lastCell.getGroup();
+        return group != null ? group.getCell() : lastCell;
     }
 
-    Cell writableCellAtCurrent(int expectedRow, int expectedColumn) {
-        ensureWritableCurrent(expectedRow, expectedColumn);
-        return currentCell;
+    /** The consumer can edit the sheet too: search from the start if the last cell written is no longer in its place. */
+    private void resetMovedCursors() {
+        if (maxRows != sheet.getMaxRows() || maxColumns != sheet.getMaxColumns()
+                || !isAt(sheet.getRowsInternal(), rowCursor.index, lastRow)) {
+            maxRows = sheet.getMaxRows();
+            maxColumns = sheet.getMaxColumns();
+            rowCursor = new RowCursor();
+            colCursor = new ColCursor();
+        } else if (!isAt(lastRow.cells, colCursor.index, lastCell)) {
+            colCursor = new ColCursor();
+        }
+    }
+
+    private static <T> boolean isAt(List<T> fields, int index, T field) {
+        return index < fields.size() && fields.get(index) == field;
     }
 
     Cell readOnlyCellAt(int expectedRow, int expectedColumn) {
@@ -118,40 +117,6 @@ class CellIterator {
         final Cell[] holder = new Cell[1];
         sheet.getCellStore().iterateReadOnly(rowIndex, 1, columnIndex, 1, (cell, r, c) -> holder[0] = cell);
         return holder[0];
-    }
-
-    private void prepareWritableCurrent() {
-        if (currentPrepared) {
-            return;
-        }
-        // Materialize a writable row/cell for this logical coordinate using cursors,
-        // splitting RLE runs so each logical cell maps to exactly one physical Cell.
-        currentRow = acquireWritableRowAt(rowIndex, rowCursor);
-        currentCell = acquireWritableLogicalCellAt(currentRow.cells, sheet.getMaxColumns(), columnIndex, colCursor);
-        GroupCell group = currentCell.getGroup();
-        if (group != null) {
-            currentCell = group.getCell();
-        }
-        currentPrepared = true;
-    }
-
-    private RowCursor alignRowCursor(int rowStart) {
-        RowCursor cursor = new RowCursor();
-        List<Row> rows = sheet.getRowsInternal();
-        while (cursor.index < rows.size()) {
-            int width = rows.get(cursor.index).num_repeated;
-            // Read-only alignment: do not mutate row RLE runs (no removal/splitting).
-            if (width <= 0) {
-                cursor.index++;
-                continue;
-            }
-            if (cursor.begin + width > rowStart) {
-                break;
-            }
-            cursor.begin += width;
-            cursor.index++;
-        }
-        return cursor;
     }
 
     private Row acquireWritableRowAt(int targetRow, RowCursor cursor) {

@@ -4,6 +4,7 @@ import org.testng.annotations.Test;
 
 import static org.testng.AssertJUnit.assertEquals;
 import static org.testng.AssertJUnit.assertNull;
+import static org.testng.AssertJUnit.assertTrue;
 
 public class CellIteratorTest {
 
@@ -32,6 +33,37 @@ public class CellIteratorTest {
         });
 
         assertEquals(visited[0], 6);
+    }
+
+    @Test
+    public void testChangesAreKeptWhenTheConsumerEditsOtherCells() {
+        Sheet sheet = new Sheet("A", 5, 5);
+        sheet.getRange(3, 1, 1, 4).forEach(cell -> {
+            int column = cell.getColumn();
+            cell.setValue(column);
+            sheet.getRange(column - 1, 4 - column).setValue("other"); // splits stored rows and cells above
+            sheet.getRange(3, 0).setValue("first");
+            cell.setFormula("=" + column);
+        });
+
+        assertEquals("first", sheet.getRange(3, 0).getValue());
+        for (int column = 1; column < 5; column++) {
+            assertEquals(column, sheet.getRange(3, column).getValue());
+            assertEquals("=" + column, sheet.getRange(3, column).getFormula());
+        }
+        assertEquals("other", sheet.getRange(2, 1).getValue());
+        assertNull(sheet.getRange(4, 4).getValue());
+    }
+
+    @Test
+    public void testStyleOfANeverWrittenCell() {
+        Sheet sheet = new Sheet("A", 1, 2);
+        sheet.getDataRange().forEach(cell -> {
+            Style style = cell.getStyle();
+            style.setBold(true);
+            cell.setStyle(style);
+        });
+        assertTrue(sheet.getRange(0, 1).getStyle().isBold());
     }
 
     @Test

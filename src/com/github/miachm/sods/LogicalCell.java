@@ -46,17 +46,14 @@ public class LogicalCell {
     }
 
     /**
-     * Returns the mutable style of this cell.
-     * Changes are applied directly to the cell.
+     * Returns a copy of the style of this cell.
+     * To change the cell, pass the changed copy to {@link #setStyle(Style)}.
      *
-     * @return Return the style in the Cell
+     * @return the style of this cell. It can not be null.
      */
     public Style getStyle() {
-        try {
-            return (Style) iterator.readOnlyCellAt(row, column).getStyle().clone();
-        } catch (CloneNotSupportedException e) {
-            throw new AssertionError("Style is not cloneable");
-        }
+        Cell cell = iterator.readOnlyCellAt(row, column);
+        return cell == null ? new Style() : cell.getStyleCopy();
     }
 
     public void setStyle(Style style) {
