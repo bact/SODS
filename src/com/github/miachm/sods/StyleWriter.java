@@ -31,6 +31,7 @@ class StyleWriter {
         xmlWriter.writeNamespace("office", OFFICE);
         xmlWriter.writeNamespace("style", STYLE);
         xmlWriter.writeNamespace("fo", FONT);
+        xmlWriter.writeNamespace("number", DATATYPE);
         xmlWriter.writeAttribute(OFFICE, "version", "1.2");
         xmlWriter.writeStartElement(OFFICE, "styles");
         // Write conditional formatting target styles as common styles.
@@ -169,6 +170,29 @@ class StyleWriter {
         out.writeEndElement();
     }
 
+    private static void writeNumberStyle(XMLStreamWriter out, NumberPattern pattern, String name)
+            throws XMLStreamException {
+        out.writeStartElement(pattern.percentage ? "number:percentage-style" : "number:number-style");
+        out.writeAttribute(STYLE, "name", name);
+        writeNumberText(out, pattern.prefix);
+        out.writeEmptyElement("number:number");
+        out.writeAttribute("number:decimal-places", "" + pattern.decimalPlaces);
+        out.writeAttribute("number:min-integer-digits", "" + pattern.minIntegerDigits);
+        if (pattern.grouping) {
+            out.writeAttribute("number:grouping", "true");
+        }
+        writeNumberText(out, pattern.suffix);
+        out.writeEndElement();
+    }
+
+    private static void writeNumberText(XMLStreamWriter out, String text) throws XMLStreamException {
+        if (!text.isEmpty()) {
+            out.writeStartElement("number:text");
+            out.writeCharacters(text);
+            out.writeEndElement();
+        }
+    }
+
     private void writeCellStyle(XMLStreamWriter out, Style style) throws XMLStreamException {
         String key = stylesUsed.get(style);
         if (key == null)
@@ -183,15 +207,23 @@ class StyleWriter {
         for (ConditionalFormat conditionalFormat : style.getConditions()) {
             writeCellStyle(out, conditionalFormat.getStyleApplied());
         }
+        DataFormat dataFormat = style.getDataFormat();
+        boolean isNumber = dataFormat != null && dataFormat.getKind() == DataFormat.Kind.NUMBER;
+        if (isNumber) {
+            writeNumberStyle(out, NumberPattern.parse(dataFormat.getPattern()), key + "number");
+        }
         out.writeStartElement(STYLE, "style");
         out.writeAttribute(STYLE, "family", "table-cell");
         out.writeAttribute(STYLE, "name", key);
 
         String dataStyle = style.getDataStyle();
-        if (Style.PLAIN_DATA_STYLE.equals(dataStyle))
+        if (Style.PLAIN_DATA_STYLE.equals(dataStyle)) {
             out.writeAttribute(STYLE, "data-style-name", "textstyle");
-        else if (Style.ISO_DATE_DATA_STYLE.equals(dataStyle))
+        } else if (Style.ISO_DATE_DATA_STYLE.equals(dataStyle)) {
             out.writeAttribute(STYLE, "data-style-name", "datestyle");
+        } else if (isNumber) {
+            out.writeAttribute(STYLE, "data-style-name", key + "number");
+        }
 
         if (style.hasTableCellProperties()) {
             out.writeStartElement(STYLE, "table-cell-properties");

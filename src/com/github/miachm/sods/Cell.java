@@ -95,14 +95,14 @@ class Cell extends TableField {
     void setValue(Object value)
     {
         this.value = value;
-        boolean isText = Style.PLAIN_DATA_STYLE.equals(style.getDataStyle());
+        boolean isText = DataFormat.TEXT.equals(style.getDataFormat());
         if (value instanceof LocalDate) {
-            if (style.getDataStyle() == null || isText) { // the text format shows a date as a plain number
-                getStyle().setDataStyle(Style.ISO_DATE_DATA_STYLE);
+            if (style.getDataFormat() == null || isText) { // the text format shows a date as a plain number
+                getStyle().setDataFormat(DataFormat.ISO_DATE);
             }
-        } else if (Style.ISO_DATE_DATA_STYLE.equals(style.getDataStyle())
+        } else if (DataFormat.ISO_DATE.equals(style.getDataFormat())
                 || (isText && !(value == null || value instanceof String || value instanceof Number))) {
-            getStyle().setDataStyle(null);
+            getStyle().setDataFormat(null);
         }
     }
 

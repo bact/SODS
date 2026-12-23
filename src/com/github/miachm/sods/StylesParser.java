@@ -10,12 +10,10 @@ class StylesParser {
     private static final String[] STYLES = {"style:style", "number:text-style", "number:date-style",
             "number:number-style", "number:currency-style", "number:percentage-style", "number:time-style",
             "number:boolean-style"};
-    private static final String[] ISO_DATE_PARTS = {"number:year", "number:text", "number:month", "number:text",
-            "number:day"};
 
     private final OdsOptionParameters options;
     private Map<String, Style> cellStyles = new HashMap<>();
-    private final Map<String, String> dataStyles = new HashMap<>();
+    private final Map<String, DataFormat> dataFormats = new HashMap<>();
     private Map<String, ColumnStyle> columnStyles = new HashMap<>();
     private Map<String, RowStyle> rowStyles = new HashMap<>();
     private Map<String, TableStyle> tableStyles = new HashMap<>();
@@ -43,7 +41,7 @@ class StylesParser {
             if (instance == null) break;
             String name = instance.getAttribValue("style:name");
             if (!"style:style".equals(instance.getTag())) {
-                dataStyles.put(name, readDataStyle(instance));
+                dataFormats.put(name, DataFormatParser.parse(instance));
                 continue;
             }
             String family = instance.getAttribValue("style:family");
@@ -82,54 +80,11 @@ class StylesParser {
             }
         }
         for (Map.Entry<String, String> entry : dataStyleNames.entrySet()) {
-            cellStyles.get(entry.getKey()).setDataStyle(dataStyles.get(entry.getValue()));
+            cellStyles.get(entry.getKey()).setDataFormat(dataFormats.get(entry.getValue()));
         }
         resolveConditionalFormats(deferredMaps);
         logger().info("Styles loaded: cell=" + cellCount + ", column=" + columnCount
                 + ", row=" + rowCount + ", table=" + tableCount);
-    }
-
-    /** The data style as Style.setDataStyle takes it, null if it is not one of those. */
-    private static String readDataStyle(XmlReaderInstance reader) {
-        switch (reader.getTag()) {
-            case "number:text-style":
-                return isPlainText(reader) ? Style.PLAIN_DATA_STYLE : null;
-            case "number:date-style":
-                return isIsoDate(reader) ? Style.ISO_DATE_DATA_STYLE : null;
-            default:
-                return null;
-        }
-    }
-
-    private static boolean isPlainText(XmlReaderInstance reader) {
-        XmlReaderInstance part = reader.nextElement();
-        return part != null && part.getTag().equals("number:text-content") && reader.nextElement() == null;
-    }
-
-    private static boolean isIsoDate(XmlReaderInstance reader) {
-        if (reader.getAttribValue("number:transliteration-format") != null // digits of another script
-                || "true".equals(reader.getAttribValue("number:automatic-order"))) { // the order of the locale
-            return false;
-        }
-        for (String tag : ISO_DATE_PARTS) {
-            XmlReaderInstance part = reader.nextElement();
-            if (part == null || !part.getTag().equals(tag)
-                    || !(tag.equals("number:text") ? isDash(part) : isLongNumber(part))) {
-                return false;
-            }
-        }
-        return reader.nextElement() == null;
-    }
-
-    private static boolean isDash(XmlReaderInstance part) {
-        XmlReaderInstance text = part.nextElement(XmlReaderInstance.CHARACTERS);
-        return text != null && text.getContent().equals("-") && part.nextElement(XmlReaderInstance.CHARACTERS) == null;
-    }
-
-    private static boolean isLongNumber(XmlReaderInstance part) {
-        return "long".equals(part.getAttribValue("number:style"))
-                && !"true".equals(part.getAttribValue("number:textual"))
-                && part.getAttribValue("number:calendar") == null;
     }
 
     private void resolveConditionalFormats(List<String[]> deferredMaps) {

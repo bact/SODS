@@ -23,7 +23,7 @@ public final class Style implements Cloneable {
     private boolean wrap = false;
     private TEXT_ALIGMENT horizontal_alignment = null;
     private VERTICAL_TEXT_ALIGMENT vertical_alignment = null;
-    private String dataStyle;
+    private DataFormat dataFormat;
     private List<ConditionalFormat> conditionalFormats = new ArrayList<>();
 
     /** Defines the text position of a Cell
@@ -347,13 +347,17 @@ public final class Style implements Cloneable {
 
     /**
      * Returns the data style.
-     * When reading a spreadsheet, formats other than the ones listed here give {@code null}.
+     * Formats other than the ones listed here give {@code null}.
      *
      * @return {@code null}, {@code @}, or {@code YYYY-MM-DD}
      * @see #setDataStyle(String)
+     * @see #getDataFormat()
      */
     public String getDataStyle() {
-        return dataStyle;
+        if (DataFormat.TEXT.equals(dataFormat)) {
+            return PLAIN_DATA_STYLE;
+        }
+        return DataFormat.ISO_DATE.equals(dataFormat) ? ISO_DATE_DATA_STYLE : null;
     }
 
     /**
@@ -372,13 +376,38 @@ public final class Style implements Cloneable {
         if (dataStyle != null && !PLAIN_DATA_STYLE.equals(dataStyle) && !ISO_DATE_DATA_STYLE.equals(dataStyle))
             throw new IllegalArgumentException("At the moment, the only supported date styles are null, '" +
                     PLAIN_DATA_STYLE + "', and '" + ISO_DATE_DATA_STYLE + "', but not '" + dataStyle + "'");
-        this.dataStyle = dataStyle;
+        if (dataStyle == null) {
+            dataFormat = null;
+        } else {
+            dataFormat = PLAIN_DATA_STYLE.equals(dataStyle) ? DataFormat.TEXT : DataFormat.ISO_DATE;
+        }
+    }
+
+    /**
+     * Returns the data format. When reading a spreadsheet, a format that {@link DataFormat}
+     * does not support gives {@code null}.
+     *
+     * @return the format, or {@code null} for the default
+     * @see #setDataFormat(DataFormat)
+     */
+    public DataFormat getDataFormat() {
+        return dataFormat;
+    }
+
+    /**
+     * Sets the data format, which tells office software how to interpret and show the content
+     * of a cell. It replaces the one from {@link #setDataStyle(String)}, and the other way around.
+     *
+     * @param dataFormat the format, or {@code null} for the default
+     */
+    public void setDataFormat(DataFormat dataFormat) {
+        this.dataFormat = dataFormat;
     }
 
     Style withoutDataStyle() {
         try {
             Style copy = (Style) clone();
-            copy.dataStyle = null;
+            copy.dataFormat = null;
             return copy;
         } catch (CloneNotSupportedException e) {
             throw new AssertionError("Style is not cloneable");
@@ -425,7 +454,7 @@ public final class Style implements Cloneable {
         if (!Objects.equals(fontColor, style.fontColor)) return false;
         if (!Objects.equals(backgroundColor, style.backgroundColor))
             return false;
-        if (!Objects.equals(dataStyle, style.dataStyle)) return false;
+        if (!Objects.equals(dataFormat, style.dataFormat)) return false;
         if (!Objects.equals(fontFamily, style.fontFamily)) return false;
         if (horizontal_alignment != style.horizontal_alignment)
             return false;
@@ -446,7 +475,7 @@ public final class Style implements Cloneable {
         result = 31 * result + fontSize;
         result = 31 * result + (borders != null ? borders.hashCode() : 0);
         result = 31 * result + (wrap ? 1 : 0);
-        result = 31 * result + (dataStyle != null ? dataStyle.hashCode() : 0);
+        result = 31 * result + (dataFormat != null ? dataFormat.hashCode() : 0);
         result = 31 * result + (fontFamily != null ? fontFamily.hashCode() : 0);
         result = 31 * result + conditionalFormats.hashCode();
         result = 31 * result + (horizontal_alignment != null ? horizontal_alignment.hashCode() : 0);
@@ -511,6 +540,7 @@ public final class Style implements Cloneable {
         if(vertical_alignment != null)
             result.put("vertical-align", getVerticalTextAligment().toString().toLowerCase());
 
+        String dataStyle = getDataStyle();
         if (dataStyle != null) {
             result.put("data-style", dataStyle);
         }
