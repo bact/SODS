@@ -94,12 +94,18 @@ class Cell extends TableField {
     }
     void setValue(Object value)
     {
+        if (this.value != null && !this.value.equals(value) && !linkedValues.isEmpty()) {
+            linkedValues = new ArrayList<>(); // they were part of the old value
+        }
         this.value = value;
+        boolean isText = Style.PLAIN_DATA_STYLE.equals(style.getDataStyle());
         if (value instanceof LocalDate) {
-            if (style.getDataStyle() == null) {
+            if (style.getDataStyle() == null || isText) { // the text format shows a date as a plain number
                 getStyle().setDataStyle(Style.ISO_DATE_DATA_STYLE);
             }
-        } else if (Style.ISO_DATE_DATA_STYLE.equals(style.getDataStyle())) {
+        } else if (Style.ISO_DATE_DATA_STYLE.equals(style.getDataStyle())
+                || (isText && !(value == null || value instanceof Number
+                || OfficeValueType.ofJavaType(value.getClass()) == OfficeValueType.STRING))) {
             getStyle().setDataStyle(null);
         }
     }
