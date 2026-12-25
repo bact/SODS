@@ -185,7 +185,7 @@ class OdsReader {
             return;
         }
 
-        // Other files belong to embedded objects. Only charts are read from those.
+        // Other files are metadata or belong to embedded objects. Only charts are read from those.
         boolean isMain = "content.xml".equals(entryName) || "styles.xml".equals(entryName);
         if (options.isLoadStyles() && isMain) {
             options.getLogger().finer("Loading styles from: " + entryName);
@@ -197,8 +197,8 @@ class OdsReader {
                 if (stylesInstance != null) stylesParser.parseStyles(stylesInstance);
             }
             options.getLogger().fine("Styles loaded");
-        } else {
-            options.getLogger().fine("Skipping styles: " + entryName);
+        } else if (isMain) {
+            options.getLogger().warning("Skipping styles (load styles disabled): " + entryName);
         }
 
         XmlReaderInstance contentInstance = instance.nextElement("office:body");
