@@ -2,6 +2,8 @@ package com.github.miachm.sods;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -29,13 +31,13 @@ public class Range {
         if (numcolumns < 0)
             throw new IndexOutOfBoundsException("Numrows can't be negative");
 
-        if (row_init + numrows > sheet.getMaxRows())
+        if (numrows > sheet.getMaxRows() - row_init)
             throw new IndexOutOfBoundsException("Range goes out of bounds: "+
-                                    "(end_of_range: " + (row_init+numrows) + ", maxrows in sheet: " + sheet.getMaxRows());
+                                    "(end_of_range: " + ((long) row_init + numrows) + ", maxrows in sheet: " + sheet.getMaxRows());
 
-        if (column_init + numcolumns > sheet.getMaxColumns())
+        if (numcolumns > sheet.getMaxColumns() - column_init)
             throw new IndexOutOfBoundsException("Range goes out of bounds: "+
-                    "(end_of_range: " + (column_init+numcolumns) + ", maxcolumns in sheet: " + sheet.getMaxColumns());
+                    "(end_of_range: " + ((long) column_init + numcolumns) + ", maxcolumns in sheet: " + sheet.getMaxColumns());
 
         this.sheet = sheet;
         this.row_init = row_init;
@@ -105,10 +107,8 @@ public class Range {
 
     private Cell getFirstCell()
     {
-        Cell cell = sheet.getCell(row_init,column_init);
-        if (cell.getGroup() != null)
-            cell = cell.getGroup().getCell();
-        return cell;
+        Cell cell = sheet.readCell(row_init, column_init);
+        return cell != null ? cell : new Cell(); // a cell that is not stored is empty
     }
 
     /**
@@ -155,6 +155,7 @@ public class Range {
     /**
      * Returns an array of Range objects representing merged cells that either
      * are fully within the current range, or contain at least one cell in the current range.
+     * Each merged area is returned once, ordered by its top-left cell, row first.
      *
      * @return An array with all the Ranges[]
      */
@@ -882,7 +883,10 @@ public class Range {
     }
 
     /**
-     * Merges the cells in the range together into a single block. If the range only contains a cell, no actions will be taken
+     * Merges the cells in the range together into a single block.
+     * If the range only contains a cell, no actions will be taken.
+     * Only the top-left cell keeps its content and style;
+     * the other cells are emptied of both.
      *
      * @throws AssertionError if a cell is already in a group. No changes will be done
      */
@@ -898,7 +902,13 @@ public class Range {
         Vector length = new Vector(getNumRows(), getNumColumns());
         Cell firstCell = sheet.getCell(row_init,column_init);
         GroupCell groupCell = new GroupCell(cord, length, firstCell);
-        iterateRangeEachLogicalCell((cell,row,column) -> cell.setGroup(groupCell));
+        iterateRangeEachLogicalCell((cell, row, column) -> {
+            if (row > 0 || column > 0) {
+                cell.clear();
+            }
+            cell.setGroup(groupCell);
+        });
+        sheet.addMerge(groupCell);
     }
 
     private boolean rowInRange(int row)
@@ -935,8 +945,11 @@ public class Range {
             for (int i = 0; i < range.getNumRows(); i++){
                 for (int j = 0; j < range.getNumColumns(); j++) {
                     Cell cell = sheet.getCell(range.getRow()+i,range.getColumn()+j);
-                    if (i > 0 || j > 0)
+                    if (i > 0 || j > 0) {
                         cell.clear();
+                    } else {
+                        sheet.removeMerge(cell.getGroup());
+                    }
                     cell.setGroup(null);
                 }
             }
@@ -954,6 +967,26 @@ public class Range {
     }
 
     /**
+     * Determines if every cell of this range is hidden under a merge.
+     * The top-left cell of a merge is not covered. Reading a covered cell returns the content of the top-left cell.
+     *
+     * @return True if the range has only covered cells, false if it has no cells
+     */
+    public boolean isCovered()
+    {
+        for (int row = getRow(); row <= getLastRow(); row++) {
+            for (int column = getColumn(); column <= getLastColumn(); column++) {
+                Cell cell = sheet.readCell(row, column);
+                GroupCell group = cell != null ? cell.getGroup() : null;
+                if (group == null || group.getCord().equals(new Vector(row, column))) {
+                    return false;
+                }
+            }
+        }
+        return getNumValues() > 0;
+    }
+
+    /**
      * Iterates over the cells in this range, in row-major order and execute a lambda for each cell.
      * @param consumer The consumer to be called for each cell.
      */
@@ -962,14 +995,20 @@ public class Range {
     }
 
     /**
-     * Add a linked value for all the cells in this range.
+     * Add a linked value for all the cells in this range. Merged cells get it once.
      *
      * @param linkedValue The linked value to be added
      *
      * @see LinkedValue
      */
     public void addLinkedValue(LinkedValue linkedValue) {
-        iterateRangeUniform((cell, row, column) -> cell.addLinkedValue(linkedValue));
+        // every cell of a merge gives its top-left cell
+        Set<Cell> merges = Collections.newSetFromMap(new IdentityHashMap<>());
+        iterateRangeUniform((cell, row, column) -> {
+            if (cell.getGroup() == null || merges.add(cell)) {
+                cell.addLinkedValue(linkedValue);
+            }
+        });
     }
 
     /**

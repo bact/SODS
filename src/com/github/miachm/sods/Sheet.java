@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
+import java.util.function.BiPredicate;
 import java.util.function.Supplier;
 
 /**
@@ -20,19 +21,22 @@ import java.util.function.Supplier;
 public class Sheet implements Cloneable,Comparable<Sheet> {
 
     List<Column> columns = new ArrayList<>();
-    List<Row> rows = new ArrayList<>();
-    private final CellStore cellStore;
+    RowList rows = new RowList();
+    private RowPosition lastRead; // where the last readCell found its row
+    private CellStore cellStore;
     private String name;
     private int numColumns = 0;
     private int numRows = 0;
+    private Set<GroupCell> merges = Collections.newSetFromMap(new IdentityHashMap<>());
     private boolean isHidden = false;
+    private boolean isProtected = false;
     private String hashed_password = null;
     private String hash_algorithm = null;
     private Color tabColor = null;
     private int frozenRows = 0;
     private int frozenColumns = 0;
-    private final List<Chart> charts = new ArrayList<>();
-    private final List<SheetImage> images = new ArrayList<>();
+    private List<Chart> charts = new ArrayList<>();
+    private List<SheetImage> images = new ArrayList<>();
 
     private static final double DEFAULT_COLUMN_WIDTH_MM = 22.58;
     private static final double DEFAULT_ROW_HEIGHT_MM = 4.52;
@@ -83,17 +87,27 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
     /**
      * Append many rows at the end of the Spreadsheet
      * @param howmany The number of rows to be appended
-     * @throws IllegalArgumentException if howmany is negative, no changes will be done to the sheet
+     * @throws IllegalArgumentException if howmany is negative or would make more than Integer.MAX_VALUE rows, no changes will be done to the sheet
      */
     public void appendRows(int howmany){
         if (howmany < 0)
             throw new IllegalArgumentException("Howmany can not be negative: " + howmany);
+        if (howmany > Integer.MAX_VALUE - getMaxRows()) {
+            throw new IllegalArgumentException("Too many rows: " + howmany);
+        }
         if (howmany == 0)
             return;
         Row row = new Row();
         row.num_repeated = howmany;
         rows.add(row);
         numRows += howmany;
+    }
+
+    /** Repeats the last row {@code times} more times. */
+    void repeatLastRow(int times) {
+        rows.get(rows.size() - 1).num_repeated += times;
+        numRows += times;
+        lastRead = null;
     }
 
     /**
@@ -108,11 +122,14 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
     /**
      * Append many columns at the end of the Spreadsheet.
      * @param howmany The number of columns to be appended
-     * @throws IllegalArgumentException if howmany is negative, no changes will be done to the sheet
+     * @throws IllegalArgumentException if howmany is negative or would make more than Integer.MAX_VALUE columns, no changes will be done to the sheet
      */
     public void appendColumns(int howmany){
         if (howmany < 0)
             throw new IllegalArgumentException("Howmany can not be negative: " + howmany);
+        if (howmany > Integer.MAX_VALUE - getMaxColumns()) {
+            throw new IllegalArgumentException("Too many columns: " + howmany);
+        }
         if (howmany == 0)
             return;
 
@@ -134,9 +151,171 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         getDataRange().clear();
     }
 
+    /**
+     * Deep copy: cells, styles, merges, charts and images are copied.
+     *
+     * @throws CloneNotSupportedException never; kept for compatibility
+     */
     @Override
     public Object clone() throws CloneNotSupportedException {
-        return super.clone();
+        Sheet copy = (Sheet) super.clone();
+        copy.cellStore = new LegacyRleCellStore(copy);
+
+        Map<Cell, Cell> mergedCellCopies = new IdentityHashMap<>(); // original -> copy
+        List<Cell> merged = new ArrayList<>();
+        copy.rows = new RowList();
+        copy.lastRead = null;
+        for (Row row : rows) {
+            Row rowCopy = (Row) row.clone();
+            for (int i = 0; i < row.cells.size(); i++) {
+                Cell cell = rowCopy.cells.get(i);
+                if (cell.getGroup() != null) {
+                    mergedCellCopies.put(row.cells.get(i), cell);
+                    merged.add(cell);
+                }
+            }
+            copy.rows.add(rowCopy);
+        }
+        // merge groups point at their anchor cell: re-map to the copies
+        Map<GroupCell, GroupCell> copiedGroups = new IdentityHashMap<>();
+        for (Cell cell : merged) {
+            cell.setGroup(copiedGroups.computeIfAbsent(cell.getGroup(), g -> {
+                Cell anchor = mergedCellCopies.get(g.getCell());
+                if (anchor == null) {
+                    throw new IllegalStateException("Merge at " + g.getCord() + " has no top-left cell in the sheet");
+                }
+                return new GroupCell(g.getCord(), g.getLength(), anchor);
+            }));
+        }
+        copy.merges = Collections.newSetFromMap(new IdentityHashMap<>());
+        copy.merges.addAll(copiedGroups.values());
+
+        copy.columns = new ArrayList<>(columns.size());
+        for (Column column : columns) {
+            copy.columns.add((Column) column.clone());
+        }
+
+        copy.charts = new ArrayList<>(charts.size());
+        for (Chart chart : charts) {
+            copy.addChart(chart.copy());
+        }
+        copy.images = new ArrayList<>(images.size());
+        for (SheetImage image : images) {
+            copy.images.add(image.copy());
+        }
+        return copy;
+    }
+
+    void addMerge(GroupCell merge)
+    {
+        merges.add(merge);
+    }
+
+    void removeMerge(GroupCell merge)
+    {
+        merges.remove(merge);
+    }
+
+    /**
+     * Moves and resizes merges for rows or columns inserted (count > 0) or deleted (count < 0)
+     * at index, without visiting cells. Returns the merges whose cells the caller must update,
+     * sorted along the edited line: on insert the merges that grew, on delete the merges that
+     * lost their top-left cell, which are removed as LibreOffice does.
+     */
+    private List<GroupCell> updateMerges(boolean byRows, int index, int count)
+    {
+        if (merges.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<GroupCell> changed = new ArrayList<>();
+        for (Iterator<GroupCell> it = merges.iterator(); it.hasNext();) {
+            GroupCell merge = it.next();
+            Vector cord = merge.getCord();
+            Vector length = merge.getLength();
+            int start = byRows ? cord.getX() : cord.getY();
+            int size = byRows ? length.getX() : length.getY();
+            int newStart = moveIndex(start, index, count, false);
+            int newSize = moveIndex(start + size, index, count, true) - newStart;
+            if (newSize == 0) {
+                it.remove(); // all of it was deleted
+                continue;
+            }
+            if (newStart == start && newSize == size) {
+                continue;
+            }
+            if (newStart != start) {
+                merge.setCord(byRows ? new Vector(newStart, cord.getY()) : new Vector(cord.getX(), newStart));
+            }
+            if (newSize != size) { // most edits only move a merge
+                merge.setLength(byRows ? new Vector(newSize, length.getY()) : new Vector(length.getX(), newSize));
+            }
+            boolean grew = count > 0 && newSize != size;
+            boolean anchorDeleted = count < 0 && index <= start && start < index - count;
+            if (grew) {
+                changed.add(merge);
+            }
+            else if (anchorDeleted) {
+                changed.add(merge);
+                it.remove();
+            }
+            else if (merge.isSingleCell()) {
+                merge.getCell().setGroup(null);
+                it.remove();
+            }
+        }
+        changed.sort(Comparator.comparingInt(merge -> byRows ? merge.getCord().getY() : merge.getCord().getX()));
+        return changed;
+    }
+
+    /** An insert at a merge's start moves it, one at its end does not grow it; a delete clamps. */
+    private static int moveIndex(int boundary, int index, int count, boolean isEnd)
+    {
+        if (count > 0) {
+            boolean moves = isEnd ? index < boundary : index <= boundary;
+            return moves ? boundary + count : boundary;
+        }
+        return boundary <= index ? boundary : boundary - Math.min(-count, boundary - index);
+    }
+
+    /**
+     * Makes the remaining cells of merges that lost their top-left cell plain cells again, in one
+     * walk over their rows. A run of rows or cells never spans two merges, so nothing is split.
+     */
+    private void unmerge(List<GroupCell> removed)
+    {
+        if (removed.isEmpty()) {
+            return;
+        }
+        Set<GroupCell> groups = Collections.newSetFromMap(new IdentityHashMap<>());
+        groups.addAll(removed);
+        int first = Integer.MAX_VALUE;
+        int end = 0;
+        for (GroupCell merge : removed) {
+            first = Math.min(first, merge.getCord().getX());
+            end = Math.max(end, merge.getCord().getX() + merge.getLength().getX());
+        }
+        int r = 0;
+        for (Row row : rows) {
+            if (r >= end) {
+                break;
+            }
+            if (r + row.num_repeated > first) {
+                for (Cell cell : row.cells) {
+                    if (groups.contains(cell.getGroup())) {
+                        cell.setGroup(null);
+                    }
+                }
+            }
+            r += row.num_repeated;
+        }
+    }
+
+    private static Cell cellRun(int howmany, GroupCell group)
+    {
+        Cell cell = new Cell();
+        cell.num_repeated = howmany;
+        cell.setGroup(group);
+        return cell;
     }
 
     private <T extends TableField> void deleteFields(List<T> fields, int index, int howmany)
@@ -271,6 +450,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
 
     /**
      * Delete a number of columns starting in a specific index
+     * <p>A merge shrinks with its deleted columns; a merge whose top-left cell is deleted is removed.
      *
      * @param column The column index to start
      * @param howmany The number of columns to be deleted
@@ -281,18 +461,21 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
     public void deleteColumns(int column, int howmany) {
         if (column < 0)
             throw new IndexOutOfBoundsException("Column " + column + " is negative");
-        if (column + howmany > getMaxColumns())
-            throw new IndexOutOfBoundsException("Column " + column + " plus " + howmany + " is out of bounds (" + getMaxColumns()+")");
         if (howmany < 0)
             throw new IllegalArgumentException("The number of columns can't be negative");
+        if (howmany > getMaxColumns() - column) {
+            throw new IndexOutOfBoundsException("Column " + column + " plus " + howmany + " is out of bounds (" + getMaxColumns()+")");
+        }
         if (howmany == 0)
             return;
 
+        List<GroupCell> unmerged = updateMerges(false, column, -howmany);
         deleteFields(columns, column, howmany);
-        for (Row row : rows)
+        for (Row row : rows) {
             deleteFields(row.cells, column, howmany);
-
+        }
         numColumns -= howmany;
+        unmerge(unmerged);
     }
 
     /**
@@ -308,24 +491,28 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
 
     /**
      * Delete a number of rows starting in a specific index
+     * <p>A merge shrinks with its deleted rows; a merge whose top-left cell is deleted is removed.
      *
      * @param row The row index where start
      * @param howmany How many rows will be deleted
      * @throws  IndexOutOfBoundsException if row + howmany is out of bounds, no changes will be done to the sheet
-     * @see deleteRows
+     * @throws IllegalArgumentException if howmany is negative, no changes will be done to the sheet
      */
     public void deleteRows(int row, int howmany) {
-        if (row + howmany > getMaxRows())
-            throw new IndexOutOfBoundsException("Row " + row + " is out of bounds (" + getMaxRows()+")");
         if (row < 0)
             throw new IndexOutOfBoundsException("Row index can't be negative");
         if (howmany < 0)
             throw new IllegalArgumentException("The number of rows can't be negative");
+        if (howmany > getMaxRows() - row) {
+            throw new IndexOutOfBoundsException("Row " + row + " is out of bounds (" + getMaxRows()+")");
+        }
         if (howmany == 0)
             return;
 
+        List<GroupCell> unmerged = updateMerges(true, row, -howmany);
         deleteFields(rows, row, howmany);
         numRows -= howmany;
+        unmerge(unmerged);
     }
 
     /**
@@ -371,6 +558,103 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
      */
     public Range getDataRange() {
         return getRange(0,0,getMaxRows(),getMaxColumns());
+    }
+
+    /**
+     * Get the first row with a value, formula, annotation or link. Rows that only have
+     * a style, such as the empty rows a spreadsheet application writes around the data,
+     * are skipped. Hidden rows count, and so does every row of a merged cell with content.
+     *
+     * @return The 0-based row index, or -1 if no row has content
+     */
+    public int getFirstRowWithContent() {
+        int row = 0;
+        for (Row run : rows) {
+            if (hasContent(run)) {
+                return row;
+            }
+            row += run.num_repeated;
+        }
+        return -1;
+    }
+
+    /**
+     * Get the last row with a value, formula, annotation or link.
+     *
+     * @return The 0-based row index, or -1 if no row has content
+     * @see #getFirstRowWithContent()
+     */
+    public int getLastRowWithContent() {
+        int end = numRows;
+        for (int i = rows.size() - 1; i >= 0; i--) {
+            Row run = rows.get(i);
+            if (hasContent(run)) {
+                return end - 1;
+            }
+            end -= run.num_repeated;
+        }
+        return -1;
+    }
+
+    /**
+     * Get the first column of a row with a value, formula, annotation or link. Cells that only have
+     * a style are skipped. Every column of a merged cell with content counts.
+     *
+     * @param row The 0-based row index
+     * @return The 0-based column index, or -1 if the row has no content
+     * @throws IndexOutOfBoundsException if the row is not in the sheet
+     */
+    public int getFirstColumnWithContent(int row) {
+        int column = 0;
+        for (Cell run : storedCells(row)) {
+            if (hasContent(run)) {
+                return column;
+            }
+            column += run.num_repeated;
+        }
+        return -1;
+    }
+
+    /**
+     * Get the last column of a row with a value, formula, annotation or link.
+     *
+     * @param row The 0-based row index
+     * @return The 0-based column index, or -1 if the row has no content
+     * @throws IndexOutOfBoundsException if the row is not in the sheet
+     * @see #getFirstColumnWithContent(int)
+     */
+    public int getLastColumnWithContent(int row) {
+        int last = -1;
+        int end = 0;
+        for (Cell run : storedCells(row)) {
+            end += run.num_repeated;
+            if (hasContent(run)) {
+                last = end - 1;
+            }
+        }
+        return last;
+    }
+
+    private List<Cell> storedCells(int row) {
+        checkRowRange(row);
+        return readRow(row).cells;
+    }
+
+    private static boolean hasContent(Row row) {
+        for (Cell cell : row.cells) {
+            if (hasContent(cell)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasContent(Cell cell) {
+        if (cell.getGroup() != null) {
+            cell = cell.getGroup().getCell(); // content of a merged cell is in its top-left cell
+        }
+        return cell.getValue() != null || cell.getFormula() != null || cell.getAnnotation() != null
+                || cell.hasLinkedValues();
     }
 
     /**
@@ -659,6 +943,81 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         return getFieldForEditing(item.cells, Cell::new, column);
     }
 
+    private Row readRow(int row) {
+        // the stored row runs add up to numRows, so the last row is in the last run
+        return row == numRows - 1 ? rows.get(rows.size() - 1) : findRow(row);
+    }
+
+    /** The cell stored at (row, column), or null if none is stored. Unlike getCell, it does not split the stored runs. */
+    Cell readCell(int row, int column) {
+        Row item = readRow(row);
+        if (item == null) {
+            return null;
+        }
+        Cell cell = find(item.cells, column);
+        if (cell != null && cell.getGroup() != null) {
+            return cell.getGroup().getCell();
+        }
+        return cell;
+    }
+
+    /** Finds the row run holding row, starting from the last one found while the rows are unchanged. */
+    private Row findRow(int row) {
+        RowPosition position = lastRead;
+        int index = 0;
+        int start = 0;
+        boolean valid = position != null && position.version == rows.version() && position.numRows == numRows;
+        if (valid && position.start <= row) {
+            index = position.index;
+            start = position.start;
+        }
+        for (; index < rows.size(); index++) {
+            Row item = rows.get(index);
+            if (row < start + item.num_repeated) {
+                if (!valid || position.index != index) {
+                    lastRead = new RowPosition(rows.version(), index, start, numRows);
+                }
+                return item;
+            }
+            start += item.num_repeated;
+        }
+        return null;
+    }
+
+    /**
+     * Without adding or removing a run, row runs change only by deletes, which lower numRows,
+     * or by repeatLastRow, which forgets lastRead. So a position holds while the version and numRows stay the same.
+     */
+    static final class RowList extends ArrayList<Row> {
+        int version() {
+            return modCount;
+        }
+    }
+
+    private static final class RowPosition {
+        private final int version;
+        private final int index;
+        private final int start;
+        private final int numRows;
+
+        private RowPosition(int version, int index, int start, int numRows) {
+            this.version = version;
+            this.index = index;
+            this.start = start;
+            this.numRows = numRows;
+        }
+    }
+
+    private static <T extends TableField> T find(List<T> fields, int index) {
+        for (T field : fields) {
+            if (index < field.num_repeated) {
+                return field;
+            }
+            index -= field.num_repeated;
+        }
+        return null;
+    }
+
     void setRangeValueUniform(int rowStart, int numRows, int colStart, int numCols, Object value) {
         cellStore.iterateUniformWrite(rowStart, numRows, colStart, numCols, (cell, row, col) -> cell.setValue(value));
     }
@@ -721,10 +1080,10 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
     }
 
     /**
-     * Applies a mutation once per <em>physical</em> {@link Cell} RLE block that intersects the
-     * range (not once per logical row/column), when the range fully covers that block. Partial
-     * overlaps delegate to {@link #iterateCellsForWriting} in a second pass so the row list is
-     * not mutated while iterating it.
+     * Applies a mutation once per <em>physical</em> {@link Cell} RLE block in the range
+     * (not once per logical row/column). Blocks are split only where the range starts or ends,
+     * so repeated rows and columns inside the range stay repeated. The consumer gets the position of
+     * the first cell of the block, and can get the top-left cell of a merge several times.
      */
     void iterateCellsForUniformWriting(int rowStart, int numRows, int colStart, int numCols, RangeIterator consumer) {
         if (numRows <= 0 || numCols <= 0) {
@@ -733,12 +1092,39 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         if (handleUniformWriteFastPaths(rowStart, numRows, colStart, numCols, consumer)) {
             return;
         }
-        final int rowEnd = rowStart + numRows;
-        final int colEnd = colStart + numCols;
-        List<int[]> partialRects = new ArrayList<>();
+        int relRow = -rowStart; // negative before the range
+        for (int i = 0; relRow < numRows; i++) {
+            Row row = blockAt(rows, Row::new, i, relRow < 0 ? -relRow : numRows - relRow);
+            if (relRow >= 0) {
+                iterateRowCellsForUniformWriting(row, relRow, colStart, numCols, consumer);
+            }
+            relRow += row.num_repeated;
+        }
+    }
 
-        collectUniformWriteRects(rowStart, rowEnd, colStart, colEnd, consumer, partialRects);
-        applyUniformWriteRects(rowStart, colStart, consumer, partialRects);
+    private void iterateRowCellsForUniformWriting(Row row, int relRow, int colStart, int numCols, RangeIterator consumer) {
+        int relColumn = -colStart; // negative before the range
+        for (int i = 0; relColumn < numCols; i++) {
+            Cell cell = blockAt(row.cells, Cell::new, i, relColumn < 0 ? -relColumn : numCols - relColumn);
+            if (relColumn >= 0) {
+                consumer.call(cell.getGroup() != null ? cell.getGroup().getCell() : cell, relRow, relColumn);
+            }
+            relColumn += cell.num_repeated;
+        }
+    }
+
+    /** The block at index, split if it is longer than maxLength, or a new one of that length after the last block. */
+    private <T extends TableField> T blockAt(List<T> fields, Supplier<T> fieldSupplier, int index, int maxLength) {
+        if (index == fields.size()) {
+            T field = fieldSupplier.get();
+            field.num_repeated = maxLength;
+            fields.add(field);
+            return field;
+        }
+        if (fields.get(index).num_repeated > maxLength) {
+            splitField(fields, index, maxLength);
+        }
+        return fields.get(index);
     }
 
     /**
@@ -786,7 +1172,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
             consumer.call(cell.getGroup() != null ? cell.getGroup().getCell() : cell, 0, 0);
             return true;
         }
-        if (numRows == 1 && rowStart == this.numRows - 1) {
+        if (numRows == 1 && rowStart == this.numRows - 1) { // loading writes the last row, which must not search from the top
             int lastIdx = rows.size() - 1;
             Row lastRow = rows.get(lastIdx);
             if (lastRow.num_repeated > 1) {
@@ -794,98 +1180,10 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
                 lastIdx++;
                 lastRow = rows.get(lastIdx);
             }
-            iterateRowCellsForWriting(lastRow, 0, colStart, numCols, consumer);
+            iterateRowCellsForUniformWriting(lastRow, 0, colStart, numCols, consumer);
             return true;
         }
         return false;
-    }
-
-    private void collectUniformWriteRects(int rowStart, int rowEnd, int colStart, int colEnd,
-                                          RangeIterator consumer, List<int[]> partialRects) {
-        int logicalRow = 0;
-        int rIdx = 0;
-        while (rIdx < rows.size() && logicalRow < rowEnd) {
-            Row row = rows.get(rIdx);
-            int rowWidth = row.num_repeated;
-            if (rowWidth <= 0) {
-                rows.remove(rIdx);
-                continue;
-            }
-            int rowBlockEnd = logicalRow + rowWidth;
-            processUniformRowBlock(row, logicalRow, rowBlockEnd, rowStart, rowEnd, colStart, colEnd, consumer, partialRects);
-            logicalRow = rowBlockEnd;
-            rIdx++;
-        }
-    }
-
-    private void processUniformRowBlock(Row row, int logicalRow, int rowBlockEnd, int rowStart, int rowEnd,
-                                        int colStart, int colEnd, RangeIterator consumer, List<int[]> partialRects) {
-        if (rowBlockEnd <= rowStart) {
-            return;
-        }
-        int rStart = Math.max(logicalRow, rowStart);
-        int rEnd = Math.min(rowBlockEnd, rowEnd);
-        if (rStart >= rEnd) {
-            return;
-        }
-        int logicalCol = processUniformCellsInRow(row, logicalRow, rowBlockEnd, rStart, rEnd, colStart, colEnd, rowStart, consumer, partialRects);
-        if (logicalCol < colEnd) {
-            int cStart = Math.max(logicalCol, colStart);
-            if (cStart < colEnd) {
-                partialRects.add(new int[] { rStart, rEnd, cStart, colEnd });
-            }
-        }
-    }
-
-    private int processUniformCellsInRow(Row row, int logicalRow, int rowBlockEnd, int rStart, int rEnd, int colStart,
-                                         int colEnd, int rowStart, RangeIterator consumer, List<int[]> partialRects) {
-        int logicalCol = 0;
-        for (int cIdx = 0; cIdx < row.cells.size(); cIdx++) {
-            Cell cell = row.cells.get(cIdx);
-            int colWidth = cell.num_repeated;
-            if (colWidth <= 0) {
-                row.cells.remove(cIdx--);
-                continue;
-            }
-            int colBlockEnd = logicalCol + colWidth;
-            if (logicalCol >= colEnd) {
-                break;
-            }
-            addUniformCellOrRect(cell, logicalRow, rowBlockEnd, logicalCol, colBlockEnd, rStart, rEnd, colStart, colEnd, rowStart, consumer, partialRects);
-            logicalCol = colBlockEnd;
-        }
-        return logicalCol;
-    }
-
-    private void addUniformCellOrRect(Cell cell, int logicalRow, int rowBlockEnd, int logicalCol, int colBlockEnd, int rStart,
-                                      int rEnd, int colStart, int colEnd, int rowStart, RangeIterator consumer, List<int[]> partialRects) {
-        if (colBlockEnd <= colStart) {
-            return;
-        }
-        int cStart = Math.max(logicalCol, colStart);
-        int cEnd = Math.min(colBlockEnd, colEnd);
-        if (cStart >= cEnd) {
-            return;
-        }
-        Cell actualCell = cell.getGroup() != null ? cell.getGroup().getCell() : cell;
-        boolean fullRowRun = rStart == logicalRow && rEnd == rowBlockEnd;
-        boolean fullColRun = cStart == logicalCol && cEnd == colBlockEnd;
-        if (fullRowRun && fullColRun) {
-            consumer.call(actualCell, rStart - rowStart, cStart - colStart);
-        } else {
-            partialRects.add(new int[] { rStart, rEnd, cStart, cEnd });
-        }
-    }
-
-    private void applyUniformWriteRects(int rowStart, int colStart, RangeIterator consumer, List<int[]> partialRects) {
-        for (int[] rect : partialRects) {
-            int r0 = rect[0];
-            int r1 = rect[1];
-            int c0 = rect[2];
-            int c1 = rect[3];
-            iterateCellsForWriting(r0, r1 - r0, c0, c1 - c0,
-                    (cell, rr, cc) -> consumer.call(cell, rr + (r0 - rowStart), cc + (c0 - colStart)));
-        }
     }
 
     private RowCursor alignRowCursor(int rowStart) {
@@ -1127,27 +1425,33 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
 
     /**
      * Insert a number of columns after a specific position
+     * <p>A merge moves right with columns inserted before it and grows with columns inserted inside it.
      * @param columnIndex The index where insert
      * @param howmany How many columns to insert
      * @throws IndexOutOfBoundsException if the columnIndex is out of bounds, no changes will be done
-     * @throws IllegalArgumentException if howmany is negative, no changes will be done
+     * @throws IllegalArgumentException if howmany is negative or would make more than Integer.MAX_VALUE columns, no changes will be done
      */
     public void insertColumnsAfter(int columnIndex, int howmany) {
+        checkColumnRange(columnIndex);
         insertColumnsBefore(columnIndex+1, howmany);
     }
 
     /**
      * Insert a number of columns before a specific position
+     * <p>A merge moves right with columns inserted before it and grows with columns inserted inside it.
      * @param columnIndex The index where insert
      * @param howmany How many columns to insert
      * @throws IndexOutOfBoundsException if the columnIndex is out of bounds, no changes will be done
-     * @throws IllegalArgumentException if howmany is negative, no changes will be done
+     * @throws IllegalArgumentException if howmany is negative or would make more than Integer.MAX_VALUE columns, no changes will be done
      */
     public void insertColumnsBefore(int columnIndex, int howmany) {
-        if (columnIndex > getMaxColumns())
+        if (columnIndex < 0 || columnIndex > getMaxColumns())
             throw new IndexOutOfBoundsException("Column " + columnIndex + " is out of bounds (" + getMaxColumns()+")");
         if (howmany < 0)
             throw new IllegalArgumentException("Number of columns can't be negative");
+        if (howmany > Integer.MAX_VALUE - getMaxColumns()) {
+            throw new IllegalArgumentException("Too many columns: " + howmany);
+        }
         if (howmany == 0)
             return;
 
@@ -1156,10 +1460,16 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         insertField(columns, column, columnIndex);
         numColumns += howmany;
 
+        List<GroupCell> grown = updateMerges(false, columnIndex, howmany);
+        int r = 0;
+        int i = 0;
         for (Row row : rows) {
-            Cell cell = new Cell();
-            cell.num_repeated = howmany;
-            insertField(row.cells, cell, columnIndex);
+            while (i < grown.size() && grown.get(i).getCord().getX() + grown.get(i).getLength().getX() <= r) {
+                i++;
+            }
+            boolean inMerge = i < grown.size() && grown.get(i).getCord().getX() <= r;
+            insertField(row.cells, cellRun(howmany, inMerge ? grown.get(i) : null), columnIndex);
+            r += row.num_repeated;
         }
     }
 
@@ -1183,33 +1493,48 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
 
     /**
      * Insert a row before a specific position
+     * <p>A merge moves down with rows inserted before it and grows with rows inserted inside it.
      * @param rowIndex The index where insert
      * @param howmany How many rows to insert
      * @throws IndexOutOfBoundsException if the index is out bounds, no changes will be done to the sheet
-     * @throws IllegalArgumentException if howmany is negative, no changes will be done to the sheet
+     * @throws IllegalArgumentException if howmany is negative or would make more than Integer.MAX_VALUE rows, no changes will be done to the sheet
      */
     public void insertRowsBefore(int rowIndex, int howmany) {
-        if (rowIndex > getMaxRows())
+        if (rowIndex < 0 || rowIndex > getMaxRows())
             throw new IndexOutOfBoundsException("Row " + rowIndex + " is out of bounds (" + getMaxRows()+")");
         if (howmany < 0)
             throw new IllegalArgumentException("Number of rows can't be negative");
+        if (howmany > Integer.MAX_VALUE - getMaxRows()) {
+            throw new IllegalArgumentException("Too many rows: " + howmany);
+        }
         if (howmany == 0)
             return;
 
         Row row = new Row();
         row.num_repeated = howmany;
+        int column = 0;
+        for (GroupCell merge : updateMerges(true, rowIndex, howmany)) {
+            int start = merge.getCord().getY();
+            if (start > column) {
+                row.cells.add(cellRun(start - column, null));
+            }
+            row.cells.add(cellRun(merge.getLength().getY(), merge));
+            column = start + merge.getLength().getY();
+        }
         insertField(rows, row, rowIndex);
         numRows += howmany;
     }
 
     /**
      * Insert a row after a specific position
+     * <p>A merge moves down with rows inserted before it and grows with rows inserted inside it.
      * @param rowIndex The index where insert
      * @param howmany How many rows to insert
      * @throws IndexOutOfBoundsException if the index is out bounds, no changes will be done to sheet
-     * @throws IllegalArgumentException if howmany is negative, no changes will be done to the sheet
+     * @throws IllegalArgumentException if howmany is negative or would make more than Integer.MAX_VALUE rows, no changes will be done to the sheet
      */
     public void insertRowsAfter(int rowIndex, int howmany) {
+        checkRowRange(rowIndex);
         insertRowsBefore(rowIndex+1,howmany);
     }
 
@@ -1505,9 +1830,10 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
     }
 
     /**
-     * @deprecated Use getMaxRow() instead
-     * Return the last row of the sheet which contains useful data
-     * @return The index of the last row
+     * Return the number of rows in this sheet, like getMaxRows().
+     *
+     * @deprecated Use {@link #getMaxRows()}, or {@link #getLastRowWithContent()} for the last row with data
+     * @return The number of rows
      */
     public int getLastRow()
     {
@@ -1515,9 +1841,10 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
     }
 
     /**
-     * @deprecated Use getMaxColumn() instead
-     * Return the last column of the sheet which contains useful data
-     * @return The index of the last column
+     * Return the number of columns in this sheet, like getMaxColumns().
+     *
+     * @deprecated Use {@link #getMaxColumns()}, or {@link #getLastColumnWithContent(int)} for the last column with data
+     * @return The number of columns
      */
     public int getLastColumn()
     {
@@ -1529,51 +1856,60 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
      * @deprecated This function should not be called since it won't make any visible difference to the user. This is going to be moved to private visibility
      *
     */
+    @Deprecated
     public void trim()
     {
-        trim(columns);
-        for (Row row : rows)
-            trim(row.cells);
-        trim(rows);
+        compact();
     }
 
-    private <T extends TableField> void trim(List<T> fields)
+    /** Merges adjacent identical rows, columns and cells; content is unchanged. */
+    void compact()
     {
-        T last_item = null;
+        compact(columns, Column::contentEquals);
+        for (Row row : rows) {
+            compact(row.cells, Cell::contentEquals);
+        }
+        compact(rows, Row::contentEquals); // rows compare their compacted cells
+    }
+
+    /** Folds each run of neighbours that are the same into its first item. */
+    private static <T extends TableField> void compact(List<T> fields, BiPredicate<T, T> same)
+    {
+        int kept = 0;
         for (int i = 0; i < fields.size(); i++) {
             T item = fields.get(i);
-            if (last_item != null) {
-                if (item.equals(last_item)) {
-                    last_item.num_repeated += item.num_repeated;
-                    fields.remove(i);
-                    i--;
-                }
-                else
-                    last_item = item;
+            if (kept > 0 && same.test(fields.get(kept - 1), item)) {
+                fields.get(kept - 1).num_repeated += item.num_repeated;
             }
-            else
-                last_item = item;
+            else {
+                if (kept != i) {
+                    fields.set(kept, item);
+                }
+                kept++;
+            }
         }
+        fields.subList(kept, fields.size()).clear();
     }
 
     /**
-     * Determines if this sheet is protected by a password or not
+     * Determines if this sheet is protected, with or without a password
      * @return True if it's protected
      */
     public boolean isProtected()
     {
-        return this.hashed_password != null;
+        return this.isProtected;
     }
 
     /**
      * Sets a password for a sheet (only the sheet, not the document!). SODS will ignore this setting but other consumers will ask for a password to the user
      * in order to access this specific sheet. In contrast with the global Spreadsheet method, this doesn't encrypt anything.
-     * @param key the password. Sets the password to null to disable the password protection
+     * @param key the password. Set it to null to remove the protection of the sheet
      * @throws IllegalArgumentException if the password parameter is empty
      * @throws NoSuchAlgorithmException if your java installation doesn't have SHA-256 hash encryption
      */
     public void setPassword(String key) throws NoSuchAlgorithmException {
         if (key == null) {
+            this.isProtected = false;
             this.hashed_password = null;
             this.hash_algorithm = null;
             return;
@@ -1586,12 +1922,15 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
                 key.getBytes(StandardCharsets.UTF_8)));
 
         this.hash_algorithm = "http://www.w3.org/2000/09/xmldsig#sha256";
+        this.isProtected = true;
     }
 
+    /** Marks the sheet as protected; a null password means protected without one. */
     void setRawPassword(String hashed_password, String algorithm) {
         if (algorithm == null)
             algorithm = "http://www.w3.org/2000/09/xmldsig#sha1";
 
+        this.isProtected = true;
         this.hashed_password = hashed_password;
         this.hash_algorithm = algorithm;
     }
@@ -1633,17 +1972,14 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         if (frozenRows != sheet.frozenRows) return false;
         if (frozenColumns != sheet.frozenColumns) return false;
 
-        trim();
-        sheet.trim();
-
-        if (!rows.equals(sheet.rows)) return false;
-        return columns.equals(sheet.columns);
+        return TableField.sameItems(rows, sheet.rows, new Row(), Row::looksEqual)
+                && TableField.sameItems(columns, sheet.columns, new Column(), Column::contentEquals);
     }
 
     @Override
     public int hashCode() {
-        int result = rows.hashCode();
-        result = 31 * result + columns.hashCode();
+        int result = TableField.hashItems(rows, Row::looksHash);
+        result = 31 * result + TableField.hashItems(columns, column -> column.column_style.hashCode());
         result = 31 * result + name.hashCode();
         result = 31 * result + numColumns;
         result = 31 * result + numRows;

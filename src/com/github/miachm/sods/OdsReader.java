@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
@@ -113,7 +114,7 @@ class OdsReader {
         checkMimeType(entries.get("mimetype"));
         options.getLogger().fine("Mimetype verified");
 
-        for (Map.Entry<String, byte[]> entry : entries.entrySet()) {
+        for (Map.Entry<String, byte[]> entry : stylesFirst(entries).entrySet()) {
             String path = entry.getKey();
             byte[] data = entry.getValue();
             options.getLogger().config("Parsing entry: " + path);
@@ -142,10 +143,20 @@ class OdsReader {
             }
         }
 
-        spread.trimSheets();
+        spread.compactSheets();
         options.getLogger().info("Spreadsheet loaded, " + spread.getNumSheets() + " sheet(s)");
         long elapsedMs = (System.nanoTime() - startNs) / 1000000;
         options.getLogger().fine("Spreadsheet load completed in " + elapsedMs + " ms");
+    }
+
+    /** Moves styles.xml to the front: content.xml refers to its named styles, but the zip may hold them in any order. */
+    private static Map<String, byte[]> stylesFirst(Map<String, byte[]> entries) {
+        byte[] styles = entries.get("styles.xml");
+        if (styles == null) return entries;
+        Map<String, byte[]> ordered = new LinkedHashMap<>();
+        ordered.put("styles.xml", styles);
+        ordered.putAll(entries); // keeps the position of styles.xml
+        return ordered;
     }
 
     private void checkMimeType(byte[] buff) throws IOException {
@@ -178,6 +189,11 @@ class OdsReader {
             options.getLogger().finer("Loading styles from: " + entryName);
             XmlReaderInstance stylesInstance = instance.nextElement("office:automatic-styles", "office:styles");
             stylesParser.parseStyles(stylesInstance);
+            // LibreOffice may leave here a data style of the cells, if the page header uses it too
+            while (entryName.equals("styles.xml") && stylesInstance != null) {
+                stylesInstance = instance.nextElement("office:automatic-styles", "office:styles");
+                if (stylesInstance != null) stylesParser.parseStyles(stylesInstance);
+            }
             options.getLogger().fine("Styles loaded");
         } else {
             options.getLogger().warning("Skipping styles (load styles disabled): " + entryName);

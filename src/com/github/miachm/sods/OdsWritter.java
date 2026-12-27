@@ -1,13 +1,10 @@
 package com.github.miachm.sods;
 
-import javax.xml.stream.XMLOutputFactory;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamWriter;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.io.OutputStreamWriter;
-import java.io.UnsupportedEncodingException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +31,7 @@ class OdsWritter {
         this.spread = spread;
         this.out = new Compressor(o);
         this.documentPassword = documentPassword;
-        spread.trimSheets();
+        spread.compactSheets();
         this.styleWriter = new StyleWriter(spread);
         this.chartWriter = new ChartWriter(spread);
         this.sheetWriter = new SheetWriter(spread, styleWriter, chartWriter);
@@ -46,7 +43,19 @@ class OdsWritter {
     }
 
     public static void save(OutputStream out, SpreadSheet spread, String documentPassword) throws IOException {
-        new OdsWritter(out, spread, documentPassword).save();
+        try {
+            new OdsWritter(out, spread, documentPassword).save();
+        } catch (Throwable e) {
+            // release the output without finishing the zip: a failed save must not look complete
+            try {
+                out.close();
+            } catch (Throwable closeError) {
+                if (closeError != e) {
+                    e.addSuppressed(closeError);
+                }
+            }
+            throw e;
+        }
     }
 
     private boolean wroteSettings = false;
@@ -69,14 +78,13 @@ class OdsWritter {
         }
         writeManifest();
         out.flush();
-        out.close();
+        out.close(); // finishes the zip
     }
 
     private void writeManifest() {
         try {
             ByteArrayOutputStream output = new ByteArrayOutputStream(1024);
-            XMLStreamWriter out = XMLOutputFactory.newInstance().createXMLStreamWriter(
-                    new OutputStreamWriter(output, "utf-8"));
+            XMLStreamWriter out = XmlCleaningWriter.create(output);
 
             out.writeStartDocument("UTF-8", "1.0");
             out.setPrefix("manifest", MANIFEST);
@@ -116,8 +124,7 @@ class OdsWritter {
 
     private void writeSpreadsheet() throws IOException, XMLStreamException {
         ByteArrayOutputStream output = new ByteArrayOutputStream(10*1024);
-        XMLStreamWriter out = XMLOutputFactory.newInstance().createXMLStreamWriter(
-                new OutputStreamWriter(output, "utf-8"));
+        XMLStreamWriter out = XmlCleaningWriter.create(output);
 
         out.writeStartDocument("UTF-8", "1.0");
         out.setPrefix("office", OFFICE);
