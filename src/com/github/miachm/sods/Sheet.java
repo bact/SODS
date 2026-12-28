@@ -268,8 +268,9 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
     }
 
     /**
-     * Moves images with their cells for rows or columns inserted (count > 0) or deleted
-     * (count < 0) at index. Images in deleted cells are removed, as LibreOffice does.
+     * Moves images with their cells for rows or columns inserted (count > 0) or about to be deleted
+     * (count < 0) at index. As in LibreOffice, images that fit in the deleted cells are removed,
+     * larger ones move to the cell that takes their place.
      */
     private void updateImages(boolean byRows, int index, int count)
     {
@@ -279,14 +280,20 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
                 continue; // placed on the sheet, not in a cell
             }
             int anchor = byRows ? image.getAnchorRow() : image.getAnchorColumn();
+            int moved = moveIndex(anchor, index, count, false);
             if (count < 0 && index <= anchor && anchor < index - count) {
-                it.remove();
+                if (fits(image, byRows, anchor, index - count)) {
+                    it.remove();
+                    continue;
+                }
+                int last = (byRows ? numRows : numColumns) + count - 1;
+                moved = Math.max(0, Math.min(moved, last));
             }
-            else if (byRows) {
-                image.setAnchorRow(moveIndex(anchor, index, count, false));
+            if (byRows) {
+                image.setAnchorRow(moved);
             }
             else {
-                image.setAnchorColumn(moveIndex(anchor, index, count, false));
+                image.setAnchorColumn(moved);
             }
         }
     }
@@ -304,6 +311,26 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
                         RangeAddressHelper.moveRanges(series.getLabelRangeAddress(), name, byRows, index, count));
             }
         }
+    }
+
+    /** If the image takes no more than the rows or columns from start to end; false if its size is unknown. */
+    private boolean fits(SheetImage image, boolean byRows, int start, int end)
+    {
+        double left; // mm
+        try {
+            Double size = ColumnStyle.getValue(byRows ? image.getHeight() : image.getWidth());
+            Double offset = ColumnStyle.getValue(byRows ? image.getY() : image.getX());
+            if (size == null) {
+                return false;
+            }
+            left = size + (offset == null ? 0 : offset);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+        for (int i = start; i < end && left > 0.01; i++) { // image sizes are rounded to 0.01 mm
+            left -= byRows ? getRowHeightOrDefault(i) : getColumnWidthOrDefault(i);
+        }
+        return left <= 0.01;
     }
 
     /** An insert at a range's start moves it, one at its end does not grow it; a delete clamps. */
@@ -490,6 +517,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
     /**
      * Delete a number of columns starting in a specific index
      * <p>A merge shrinks with its deleted columns; a merge whose top-left cell is deleted is removed.
+     * An image that fits in the deleted columns is removed, a larger one moves to the column that takes their place.
      *
      * @param column The column index to start
      * @param howmany The number of columns to be deleted
@@ -508,6 +536,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         if (howmany == 0)
             return;
 
+        updateImages(false, column, -howmany);
         List<GroupCell> unmerged = updateMerges(false, column, -howmany);
         deleteFields(columns, column, howmany);
         for (Row row : rows) {
@@ -515,7 +544,6 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         }
         numColumns -= howmany;
         unmerge(unmerged);
-        updateImages(false, column, -howmany);
         updateCharts(false, column, -howmany);
     }
 
@@ -533,6 +561,7 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
     /**
      * Delete a number of rows starting in a specific index
      * <p>A merge shrinks with its deleted rows; a merge whose top-left cell is deleted is removed.
+     * An image that fits in the deleted rows is removed, a larger one moves to the row that takes their place.
      *
      * @param row The row index where start
      * @param howmany How many rows will be deleted
@@ -550,11 +579,11 @@ public class Sheet implements Cloneable,Comparable<Sheet> {
         if (howmany == 0)
             return;
 
+        updateImages(true, row, -howmany);
         List<GroupCell> unmerged = updateMerges(true, row, -howmany);
         deleteFields(rows, row, howmany);
         numRows -= howmany;
         unmerge(unmerged);
-        updateImages(true, row, -howmany);
         updateCharts(true, row, -howmany);
     }
 
