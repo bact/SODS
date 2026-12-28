@@ -56,6 +56,28 @@ public class CellIteratorTest {
     }
 
     @Test
+    public void testWritesFollowTheirPositionWhenTheConsumerMovesCells() {
+        Sheet sheet = new Sheet("A", 5, 6);
+        sheet.getRange(2, 3, 2, 2).forEach(cell -> {
+            cell.setValue("v" + cell.getRow() + cell.getColumn());
+            if (cell.getColumn() == 3 && cell.getRow() == 2) {
+                sheet.getRange(2, 0).setValue("left"); // splits the stored cells before this one
+            } else if (cell.getColumn() == 4 && cell.getRow() == 2) {
+                sheet.deleteColumn(1);
+            } else if (cell.getColumn() == 3) {
+                sheet.deleteRow(0);
+            }
+            cell.setFormula("=" + cell.getRow() + cell.getColumn());
+        });
+        assertEquals("=23", sheet.getRange(1, 2).getFormula());
+        assertEquals("v24", sheet.getRange(1, 3).getValue()); // moved one column left, then one row up
+        assertEquals("=24", sheet.getRange(1, 4).getFormula());
+        assertEquals("v33", sheet.getRange(2, 3).getValue());
+        assertEquals("=33", sheet.getRange(3, 3).getFormula());
+        assertEquals("v34", sheet.getRange(3, 4).getValue());
+    }
+
+    @Test
     public void testStyleOfANeverWrittenCell() {
         Sheet sheet = new Sheet("A", 1, 2);
         sheet.getDataRange().forEach(cell -> {
