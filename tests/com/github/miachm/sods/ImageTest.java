@@ -45,6 +45,24 @@ public class ImageTest {
         assertEquals("B3", imageCellAfter(sheet -> sheet.insertColumnAfter(1)));
         assertEquals("A3", imageCellAfter(sheet -> sheet.deleteColumn(0)));
         assertEquals("none", imageCellAfter(sheet -> sheet.deleteColumns(1, 2)));
+        assertEquals("C3", imageCellAfter(sheet -> sheet.insertColumnBefore(1)));
+    }
+
+    @Test
+    public void imagesLargerThanTheDeletedCellsAreKept() throws Exception {
+        Consumer<Sheet> enlarge = sheet -> {
+            sheet.getImages().get(0).setWidth("3cm"); // more than one column, less than two
+            sheet.getImages().get(0).setHeight("0.8cm"); // the same for rows
+        };
+        assertEquals("B3", imageCellAfter(enlarge.andThen(sheet -> sheet.deleteRow(2))));
+        assertEquals("B2", imageCellAfter(enlarge.andThen(sheet -> sheet.deleteRows(1, 2))));
+        assertEquals("none", imageCellAfter(enlarge.andThen(sheet -> sheet.deleteRows(1, 3))));
+        assertEquals("B2", imageCellAfter(enlarge.andThen(sheet -> {
+            sheet.deleteRows(3, 3);
+            sheet.deleteRow(2); // the last one
+        })));
+        assertEquals("B3", imageCellAfter(enlarge.andThen(sheet -> sheet.deleteColumn(1))));
+        assertEquals("none", imageCellAfter(enlarge.andThen(sheet -> sheet.deleteColumns(1, 2))));
     }
 
     @Test
